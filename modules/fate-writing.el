@@ -76,7 +76,15 @@
   :bind ([remap ispell-word] . jinx-correct)
   :config
   ;; disable checking spell of Chinses
-  (add-to-list 'jinx-exclude-regexps '(t "\\cc")))
+  (add-to-list 'jinx-exclude-regexps '(t "\\cc"))
+  ;; code blocks: native fontification drops `markdown-code-face' and
+  ;; markdown-ts-mode uses an overlay, so exclude by property instead
+  (add-to-list 'jinx-exclude-properties
+               '(markdown-mode markdown-gfm-code markdown-fenced-code markdown-pre))
+  (add-to-list 'jinx-exclude-properties '(markdown-ts-mode markdown-ts-code-block))
+  (add-to-list 'jinx-exclude-faces
+               '(markdown-ts-mode markdown-ts-code-span markdown-ts-indented-code-block
+                                  markdown-ts-link-destination)))
 
 (use-package pele
   :vc (:url "https://github.com/LuciusChen/pele.el")
