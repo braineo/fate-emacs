@@ -1,10 +1,6 @@
 ;;; update_forge_repos.el ---                               -*- lexical-binding: t; -*-
 
-(let ((default-directory  "~/.emacs.d/elpa/"))
-  (normal-top-level-add-subdirs-to-load-path))
-
-;; prefer to use the trancient package from elpa
-(setq load-path (reverse load-path))
+(package-initialize)
 
 (require 'forge)
 
