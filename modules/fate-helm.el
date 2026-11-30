@@ -79,17 +79,15 @@
 (use-package helm-rg
   :after (helm)
   :config
-  (defun fate/helm-to-color-rg ()
+  (defun fate/helm-to-rg ()
     (interactive)
-    (message helm-rg--glob-string)
     (helm-run-after-exit
-     (lambda ()
-       (color-rg-search-input helm-pattern (color-rg-project-root-dir)))))
+     (lambda () (fate/rg helm-pattern nil t))))
   :bind
   (:map helm-rg-map
     ("M-b" . nil)
     ("M-d" . nil)
-    ("M-i" . fate/helm-to-color-rg)
+    ("M-i" . fate/helm-to-rg)
     ("M-o" . helm-rg--set-dir))
   :custom-face
   (helm-rg-preview-line-highlight ((t (:inherit highlight :distant-foreground "black")))))

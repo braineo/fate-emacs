@@ -163,7 +163,8 @@
     consult-goto-line
     consult-theme :preview-key '(:debounce 0.4 any))
 
-  (defun fate/consult-to-color-rg ()
+  (defun fate/consult-to-rg ()
+    "Send the current consult ripgrep input to fate-rg."
     (interactive)
     (let* ((input (minibuffer-contents))
            ;; get style (:initial 35 :function consult--split-perl)
@@ -173,19 +174,14 @@
                             ;; call (consult--split-perl input style)
                             (car (funcall (plist-get style :function) input style))
                           input)))
-      (pcase-let* ((`(,arg . ,opts) (consult--command-split async-input))
-                   (`(,re . ,hl) (funcall consult--regexp-compiler arg 'pcre nil)))
-        ;; read the keyword ourselves; `color-rg-read-input' calls
-        ;; `color-rg-pointer-string', which errors inside some strings
+      (pcase-let* ((`(,arg . ,_opts) (consult--command-split async-input))
+                   (`(,re . ,_hl) (funcall consult--regexp-compiler arg 'pcre nil)))
         (embark--quit-and-run
           (lambda ()
-            (color-rg-search-input
-              (read-string "COLOR-RG Search: "
-                           (and re (consult--join-regexps re 'pcre))
-                           'color-rg-read-input-history)))))))
+            (fate/rg (and re (consult--join-regexps re 'pcre)) nil t))))))
 
   (defvar-keymap fate/consult-rg-map
-    "M-i" #'fate/consult-to-color-rg)
+    "M-i" #'fate/consult-to-rg)
 
   (consult-customize
     fate/consult-rg consult-ripgrep consult-grep
