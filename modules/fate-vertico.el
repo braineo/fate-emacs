@@ -56,8 +56,7 @@
 (use-package orderless
   :custom
   (completion-styles '(orderless basic))
-  (completion-category-overrides '((file (styles basic partial-completion))))
-  (orderless-component-separator #'orderless-escapable-split-on-space))
+  (completion-category-overrides '((file (styles basic partial-completion)))))
 
 (use-package nerd-icons-completion
   :hook (vertico-mode . nerd-icons-completion-mode))
@@ -230,7 +229,6 @@
                '("\\`\\*Embark Collect \\(Live\\|Completions\\)\\*"
                  nil
                  (window-parameters (mode-line-format . none))))
-  :config
   (with-eval-after-load 'which-key
     (defun embark-which-key-indicator ()
       "An embark indicator that displays keymaps using which-key.
