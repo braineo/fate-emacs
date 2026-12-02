@@ -83,11 +83,11 @@
         ("C-c p" . projectile-command-map))
   :hook (after-init . projectile-mode)
   :config
-  (nconc projectile-other-file-alist
-    '(
-       ("graphql" . ("gql.ts"))
-       ("ts" . ("spec.ts"))
-       ("tsx" . ("spec.tsx" "less" "module.less" "scss" "module.scss" "css" "module.css" "sass" "module.sass"))))
+  (setq projectile-other-file-alist
+        (append '(("graphql" . ("gql.ts"))
+                  ("ts" . ("spec.ts"))
+                  ("tsx" . ("spec.tsx" "less" "module.less" "scss" "module.scss" "css" "module.css" "sass" "module.sass")))
+                projectile-other-file-alist))
 
   :custom
   (projectile-sort-order 'recentf)
