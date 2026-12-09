@@ -141,35 +141,41 @@ line's own number unless it is a context line; Gitlab needs both."
              :patch (concat "diff --git " patch) :lines lines)))
    (cdr (split-string text "^diff --git "))))
 
-(defun fate/review--diff (pullreq)
-  "Return the parsed diff of PULLREQ, as the forge sees it."
+(defun fate/review--range (pullreq)
+  "Return the range of commits PULLREQ is about, if they are here."
   (with-slots (base-rev head-rev) pullreq
     (unless (and base-rev head-rev
                  (magit-rev-verify base-rev)
                  (magit-rev-verify head-rev))
       (user-error "Pull-request commits are missing locally; pull it first"))
-    ;; Git marks moved lines by color, which delta then dims, so each
-    ;; file's patch is kept with colors; they are stripped for parsing.
-    (let* ((colored
-            (with-temp-buffer
-              (magit-git-insert
-               "-c" "core.quotepath=false"
-               "-c" "color.diff.oldMoved=bold magenta"
-               "-c" "color.diff.newMoved=bold cyan"
-               "diff" "--color=always" "--color-moved=blocks"
-               "--color-moved-ws=allow-indentation-change"
-               "--no-ext-diff" "-M" "--src-prefix=a/" "--dst-prefix=b/"
-               (format "-U%d" fate/review-context)
-               (concat base-rev "..." head-rev))
-              (buffer-string)))
-           (files (fate/review--parse-diff
-                   (replace-regexp-in-string "\e\\[[0-9;]*m" "" colored))))
-      (cl-mapc (lambda (file patch)
-                 (plist-put file :patch (concat "diff --git " patch)))
-               files
-               (cdr (split-string colored
-                                  "^\\(?:\e\\[[0-9;]*m\\)*diff --git ")))
-      files)))
+    (concat base-rev "..." head-rev)))
+
+(defun fate/review--diff (pullreq)
+  "Return the parsed diff of PULLREQ, as the forge sees it."
+  (let ((range (fate/review--range pullreq)))
+    (cl-flet ((diff (&rest args)
+                (with-temp-buffer
+                  (apply #'magit-git-insert
+                         `("-c" "core.quotepath=false" ,@args
+                           "--no-ext-diff" "-M" "--src-prefix=a/"
+                           "--dst-prefix=b/"
+                           ,(format "-U%d" fate/review-context) ,range))
+                  (buffer-string))))
+      ;; Git marks moved lines by color, which delta then dims, so each
+      ;; file's patch is kept with colors.  What is parsed is a second,
+      ;; plain diff: that is several times faster than stripping the
+      ;; colors from the first when a pull-request is huge.
+      (let ((files (fate/review--parse-diff (diff "diff" "--no-color"))))
+        (cl-mapc (lambda (file patch)
+                   (plist-put file :patch (concat "diff --git " patch)))
+                 files
+                 (cdr (split-string
+                       (diff "-c" "color.diff.oldMoved=bold magenta"
+                             "-c" "color.diff.newMoved=bold cyan"
+                             "diff" "--color=always" "--color-moved=blocks"
+                             "--color-moved-ws=allow-indentation-change")
+                       "^\\(?:\e\\[[0-9;]*m\\)*diff --git ")))
+        files))))
 
 (defun fate/review--tame-patch ()
   "Change what delta chokes on in the patch in the current buffer."
@@ -577,6 +583,7 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
   (add-hook 'magit-section-set-visibility-hook #'fate/review--visibility -90 t)
   (add-hook 'magit-refresh-buffer-hook
             (lambda () (fate/review--goto fate-review--where)) nil t)
+  (add-hook 'window-size-change-functions #'fate/review--fit nil t)
   (setq fate-review--rendered (make-hash-table :test #'equal)))
 
 (defvar fate-review--hide nil
@@ -797,9 +804,10 @@ Do not insert its diff yet if HIDE is non-nil."
                                   'font-lock-face 'magit-branch-remote)
                       (oref pullreq state)
                       (if (oref pullreq draft-p) " · draft" ""))
-              (format "%d files · %s %s · viewed %d of %d · \
+              (format "%d file%s · %s %s · viewed %d of %d · \
 %d of %d threads unresolved"
                       (length fate-review--files)
+                      (if (cdr fate-review--files) "s" "")
                       (propertize
                        (format "+%d" (apply #'+ (mapcar (##plist-get % :added)
                                                         fate-review--files)))
@@ -897,7 +905,7 @@ Rendering everything at once makes opening a big pull-request slow."
          (first (eq fate-review--pending 'unset))
          (old (and (not first) magit-root-section))
          (current (car fate-review--where))
-         (budget 400))
+         (budget 150))
     (setq forge-buffer-topic pullreq)
     (unless (eql width fate-review--width)
       (setq fate-review--width width)
@@ -932,10 +940,11 @@ Rendering everything at once makes opening a big pull-request slow."
                            (oref was hidden)
                          (or (fate/review--viewed-p file)
                              (fate/review--fold-reason file))))
+                 ;; The first file is shown right away, whatever its size.
                  (later (and (not fold)
-                             (< (decf budget (hash-table-count
-                                              (plist-get file :lines)))
-                                0)
+                             (prog1 (<= budget 0)
+                               (decf budget (hash-table-count
+                                             (plist-get file :lines))))
                              ;; Point is to stay where it is.
                              (not (equal (plist-get file :path) current)))))
             (when later
@@ -949,6 +958,24 @@ Rendering everything at once makes opening a big pull-request slow."
       (setq fate-review--pending (nreverse fate-review--pending))
       (run-with-timer 0.02 nil #'fate/review--render-pending
                       (current-buffer)))))
+
+(defun fate/review--fit (window)
+  "Render the diffs again if the width of WINDOW is not what they are for.
+Lines are not wrapped, so in a narrower window the right column, or
+part of it, would be out of sight."
+  (let ((buffer (window-buffer window)))
+    (when (and (window-live-p window)
+               fate-review--width
+               (/= fate-review--width (1- (window-body-width window))))
+      ;; Not while the window is still being dragged or laid out.
+      (run-with-idle-timer
+       0.2 nil
+       (lambda ()
+         (when (and (window-live-p window)
+                    (eq (window-buffer window) buffer))
+           (with-selected-window window
+             (when (/= fate-review--width (1- (window-body-width)))
+               (fate/review--refresh)))))))))
 
 (defun fate/review--refresh ()
   "Refresh the buffer, keeping point on the diff line or thread it is on.
@@ -1019,7 +1046,7 @@ big the pull-request is.  Without PATH refresh the whole buffer."
          (default-directory (or (forge-get-worktree repo)
                                 (user-error "No local clone of %s"
                                             (oref repo slug)))))
-    (fate/review--diff pullreq)         ;fail before there is a buffer
+    (fate/review--range pullreq)        ;fail before there is a buffer
     ;; Magit carries the section at point over as the previous section,
     ;; but cannot repaint a section of another buffer in the new one.
     (let ((winconf (current-window-configuration))
