@@ -35,6 +35,7 @@
 
 (defcustom fate/review-github-image-repo nil
   "\"OWNER/NAME\" of the repository pasted images are committed to.
+They go to the directory review-images on its default branch.
 GitHub has no API for uploading comment attachments."
   :type '(choice (const nil) string)
   :group 'forge)
@@ -417,7 +418,7 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
   (unless fate/review-github-image-repo
     (user-error "Set `fate/review-github-image-repo' to paste images on Github"))
   (let-alist (forge--rest repo "PUT"
-               (format "/repos/%s/contents/%s"
+               (format "/repos/%s/contents/review-images/%s"
                        fate/review-github-image-repo name)
                `((message . ,(concat "Add " name))
                  (content . ,(base64-encode-string data t))))
