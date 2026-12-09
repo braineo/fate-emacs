@@ -84,6 +84,14 @@
               (search-forward "also on d")
               (should (magit-hunk-section-p
                        (oref (magit-current-section) parent)))
+              ;; Repainting the hunk leaves the faces of its threads alone.
+              (let ((hunk (oref (magit-current-section) parent))
+                    (inhibit-read-only t))
+                (goto-char (oref hunk start))
+                (magit-section-paint hunk t)
+                (search-forward "● Thread")
+                (should (eq (get-text-property (point) 'font-lock-face)
+                            'magit-section-heading)))
               (goto-char (point-min))
               (should-error (fate/review--line (point)) :type 'user-error))))
       (delete-directory dir t))))

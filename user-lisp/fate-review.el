@@ -136,7 +136,8 @@ Lines of threads shown inside the hunk are skipped."
   "Return the review threads of PULLREQ as plists.
 Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
 :line, which is nil unless the thread is on the current diff,
-:orig-line, :start-line if it is about several lines, :hunk and :comments, a list of (AUTHOR CREATED BODY).")
+:orig-line, :start-line if it is about several lines, :hunk and
+:comments, a list of (AUTHOR CREATED BODY).")
 
 (cl-defmethod fate/review--threads ((repo forge-github-repository) pullreq)
   (mapcar
@@ -292,6 +293,23 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
       (user-error "Pull-request commits are missing locally; pull it first"))
     (concat base-rev "..." head-rev)))
 
+(defun fate/review--copy-face (beg end from to)
+  (while (< beg end)
+    (let ((next (next-single-property-change beg from nil end)))
+      (put-text-property beg next to (get-text-property beg from))
+      (setq beg next))))
+
+(cl-defmethod magit-section-paint :after ((section magit-hunk-section)
+                                          _highlight)
+  "Give the review threads inside SECTION their faces back.
+Painting a hunk sets `font-lock-face' on all lines up to its end, and
+font-lock removes `face', so the faces can only be put back."
+  (dolist (child (oref section children))
+    (when (fate-review-thread-section-p child)
+      (with-silent-modifications
+        (fate/review--copy-face (oref child start) (oref child end)
+                                'fate-review-face 'font-lock-face)))))
+
 (defun fate/review--insert-thread (thread)
   "Insert THREAD as a section at point."
   (let* ((beg (point))
@@ -332,15 +350,8 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
                 "\n"
                 (forge--fontify-markdown body)
                 "\n\n")))
-    ;; Hunks are repainted by setting `font-lock-face' on each of their
-    ;; lines, which now include ours; `face' takes precedence over that.
-    (let ((pos beg))
-      (while (< pos (point))
-        (let ((next (next-single-property-change pos 'font-lock-face
-                                                 nil (point))))
-          (put-text-property
-           pos next 'face (or (get-text-property pos 'font-lock-face) 'default))
-          (setq pos next))))
+    ;; Remembered for the `magit-section-paint' method below.
+    (fate/review--copy-face beg (point) 'font-lock-face 'fate-review-face)
     (add-text-properties beg (point)
                          (list 'line-prefix prefix 'wrap-prefix prefix))))
 
