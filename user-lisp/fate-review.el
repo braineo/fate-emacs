@@ -46,6 +46,16 @@ Such a file starts out folded, like one that was viewed already."
   :type 'natnum
   :group 'forge)
 
+(defcustom fate/review-generated-files
+  (concat "\\(?:\\`\\|/\\)\\(?:"
+          (regexp-opt '("Cargo.lock" "package-lock.json" "yarn.lock"
+                        "pnpm-lock.yaml" "go.sum" "poetry.lock" "uv.lock"
+                        "Gemfile.lock" "composer.lock" "flake.lock"))
+          "\\|.*\\.min\\.\\(?:js\\|css\\)\\)\\'")
+  "Regexp matching files nobody writes by hand, which start out folded."
+  :type 'regexp
+  :group 'forge)
+
 (defcustom fate/review-context 3
   "Number of unchanged lines shown around each change."
   :type 'natnum
@@ -69,8 +79,8 @@ Such a file starts out folded, like one that was viewed already."
 
 (defun fate/review--parse-diff (text)
   "Parse the patch TEXT into a list of file plists.
-Keys are :path, :old-path, :status, :blob, :binary, :added, :removed,
-:patch and :lines.  The latter maps (SIDE . LINE), SIDE being `old' or
+Keys are :path, :old-path, :status, :blob, :binary, :submodule, :added,
+:removed, :patch and :lines.  The latter maps (SIDE . LINE), SIDE being `old' or
 `new', to (TYPE OLD NEW TEXT).  TYPE is ?+, ?- or ?\\s.  OLD and NEW are
 the line counters on reaching that line, so only one of them is the
 line's own number unless it is a context line; Gitlab needs both."
@@ -78,11 +88,13 @@ line's own number unless it is a context line; Gitlab needs both."
    (lambda (patch)
      (let ((lines (make-hash-table :test #'equal))
            (added 0) (removed 0) (status "M")
-           old new path old-path blob binary)
+           old new path old-path blob binary submodule)
        (with-temp-buffer
          (insert "diff --git " patch)
          (goto-char (point-min))
          (while (not (or (eobp) (looking-at "@@")))
+           (when (looking-at ".* mode 160000$\\|index .* 160000$")
+             (setq submodule t))
            (cond
              ((looking-at "diff --git a/\\(.*\\) b/\\1$")
               (setq path (match-string 1))
@@ -96,6 +108,7 @@ line's own number unless it is a context line; Gitlab needs both."
              ((looking-at "index [0-9a-f]+\\.\\.\\([0-9a-f]+\\)")
               (setq blob (match-string 1)))
              ((looking-at "Binary files") (setq binary t))
+
              ((looking-at "--- a/\\(.*?\\)\t?$") (setq old-path (match-string 1)))
              ((looking-at "\\+\\+\\+ b/\\(.*?\\)\t?$") (setq path (match-string 1))))
            (forward-line))
@@ -115,8 +128,16 @@ line's own number unless it is a context line; Gitlab needs both."
                  (incf new))
                (pcase type (?+ (incf added)) (?- (incf removed)))))
            (forward-line)))
+       ;; A submodule is a commit, there are no lines to comment on.
+       (when submodule
+         (setq submodule
+               (mapconcat (##substring (nth 3 (gethash % lines "")) -40)
+                          (seq-filter (##gethash % lines) '((old . 1) (new . 1)))
+                          " → "))
+         (clrhash lines))
        (list :path path :old-path old-path :status status :blob blob
-             :binary binary :added added :removed removed
+             :binary binary :submodule submodule
+             :added added :removed removed
              :patch (concat "diff --git " patch) :lines lines)))
    (cdr (split-string text "^diff --git "))))
 
@@ -150,6 +171,26 @@ line's own number unless it is a context line; Gitlab needs both."
                                   "^\\(?:\e\\[[0-9;]*m\\)*diff --git ")))
       files)))
 
+(defun fate/review--tame-patch ()
+  "Change what delta chokes on in the patch in the current buffer."
+  ;; It drops a colored line that is not valid UTF-8, and then numbers
+  ;; all the lines after it wrongly.
+  (goto-char (point-min))
+  (while (re-search-forward "[\x3fff80-\x3fffff]+" nil t)
+    (replace-match "\ufffd"))
+  ;; A line of a minified or generated file can fill hundreds of screens,
+  ;; and take seconds to wrap.
+  (goto-char (point-min))
+  (while (not (eobp))
+    (when (> (- (pos-eol) (point)) 2000)
+      (forward-char 2000)
+      (let ((more (- (pos-eol) (point))))
+        (delete-region (point) (pos-eol))
+        (when (looking-back "\e\\[[0-9;]*" (pos-bol)) ;half a color
+          (replace-match ""))
+        (insert (format "\e[m … %d more characters" more))))
+    (forward-line)))
+
 (defun fate/review--delta (file)
   "Return the diff of FILE rendered side by side, as (TEXT ROW CONT) lines.
 ROW is (OLD . NEW), the numbers of the lines shown on that screen line,
@@ -161,6 +202,7 @@ and CONT is non-nil if it merely continues the previous screen line."
           row lines)
       (with-temp-buffer
         (insert (plist-get file :patch))
+        (fate/review--tame-patch)
         ;; Private use characters delimit the line numbers, since anything
         ;; else can also appear in the code, and the user's delta
         ;; configuration can change everything that is not given here.
@@ -168,6 +210,7 @@ and CONT is non-nil if it merely continues the previous screen line."
                        nil nil "delta" t t nil
                        "--side-by-side" "--line-numbers" "--paging=never"
                        "--true-color=always" "--file-style=omit"
+                       "--hunk-header-decoration-style=none"
                        "--wrap-max-lines=unlimited"
                        "--map-styles=bold purple => dim syntax, \
 bold cyan => dim syntax"
@@ -176,23 +219,29 @@ bold cyan => dim syntax"
                        "--line-numbers-right-format=\ue002{np:>5}\ue003"))
           (error "Cannot render diff: %s" (string-trim (buffer-string))))
         (dolist (line (split-string (ansi-color-apply (buffer-string)) "\n"))
-          (let ((cont nil))
+          (let ((cont nil) right)
             (if (not (string-match
                       "^\ue000 *\\([0-9]*\\)\ue001.*\\(\ue002\\) *\\([0-9]*\\)\ue003"
                       line))
                 (setq row nil)
               (let ((old (string-to-number (match-string 1 line)))
                     (new (string-to-number (match-string 3 line))))
-                (put-text-property (match-beginning 2) (match-end 2)
-                                   'fate-review-right t line)
+                (setq right (match-beginning 2))
                 (if (= 0 old new)
                     (setq cont t)
                   (setq row (cons (and (> old 0) old) (and (> new 0) new))))))
-            (push (list (string-replace
-                         "\ue000" " "
-                         (replace-regexp-in-string "[\ue001-\ue003]" "│" line))
-                        row cont)
-                  lines))))
+            (setq line (string-replace
+                        "\ue000" " "
+                        (replace-regexp-in-string "[\ue001-\ue003]" "│" line)))
+            ;; Only now, for replacing a character drops its properties.
+            (when right
+              (put-text-property right (length line) 'fate-review-right t line))
+            ;; Not the blank lines around the hunks, nor the header of a
+            ;; hunk that only says it begins at the beginning.
+            (unless (or (string-empty-p line)
+                        (and (not row) (not lines)
+                             (string-match-p "\\`• 1: *\\'" line)))
+              (push (list line row cont) lines)))))
       (nreverse lines))))
 
 ;;; API
@@ -480,8 +529,12 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
                            (and (not remove) (list draft)))))
   (fate/review--write-store))
 
-(defun fate/review--large-p (file)
-  (> (hash-table-count (plist-get file :lines)) fate/review-large-diff))
+(defun fate/review--fold-reason (file)
+  "Return why FILE starts out folded though it was not viewed, if it does."
+  (cond ((string-match-p fate/review-generated-files (plist-get file :path))
+         "generated")
+        ((> (hash-table-count (plist-get file :lines)) fate/review-large-diff)
+         "large diff")))
 
 (defun fate/review--viewed-p (file)
   (and-let* ((blob (cdr (assoc (plist-get file :path)
@@ -558,12 +611,32 @@ That only knows what was last seen, not what is still to be shown."
                         (plist-get file :lines))))
     file))
 
-(defun fate/review--insert-comment (author note body)
+(defun fate/review--wrap (text width)
+  "Break the lines of TEXT that are wider than WIDTH, at spaces if possible.
+Lines are truncated in the review buffer, for the sake of the diff."
+  (with-temp-buffer
+    (insert text)
+    (goto-char (point-min))
+    (while (not (eobp))
+      (end-of-line)
+      ;; Columns, not characters: hidden markup takes no room.
+      (while (and (> (current-column) width)
+                  (progn (move-to-column width)
+                         (not (bolp))))
+        (if (re-search-backward "[^ \t\n]\\([ \t]+\\)" (pos-bol) t)
+            (replace-match "\n" t t nil 1)
+          (insert "\n"))
+        (end-of-line))
+      (forward-line))
+    (buffer-string)))
+
+(defun fate/review--insert-comment (author note body width)
   (insert (propertize author 'font-lock-face 'forge-post-author)
           " "
           note
           "\n"
-          (string-trim-right (forge--fontify-markdown body))
+          (fate/review--wrap (string-trim-right (forge--fontify-markdown body))
+                             width)
           "\n\n"))
 
 (defun fate/review--insert-thread (thread)
@@ -585,7 +658,8 @@ That only knows what was last seen, not what is still to be shown."
                    ?\s)
                   (propertize "┃ " 'face (if (or draft reply)
                                              'warning
-                                           'shadow)))))
+                                           'shadow))))
+         (width (max 20 (- (or fate-review--width 80) (length prefix) 1))))
     (magit-insert-section (fate-review-thread-section
                            thread (and resolved (not reply)))
       (magit-insert-heading
@@ -629,9 +703,10 @@ That only knows what was last seen, not what is still to be shown."
          (or author "(ghost)")
          (propertize (format-time-string "%F %R" (date-to-time created))
                      'font-lock-face 'forge-post-date)
-         body))
+         body width))
       (when-let* ((mine (or reply (and draft thread))))
-        (fate/review--insert-comment "you" unsent (plist-get mine :body))))
+        (fate/review--insert-comment "you" unsent (plist-get mine :body)
+                                     width)))
     (add-text-properties beg (point)
                          (list 'line-prefix prefix 'wrap-prefix prefix))))
 
@@ -680,11 +755,13 @@ Do not insert its diff yet if HIDE is non-nil."
             (and (> drafts 0)
                  (propertize (format "  ✎ %d" drafts)
                              'font-lock-face 'warning))
-            (and (fate/review--large-p file)
-                 (propertize "  large diff" 'font-lock-face 'shadow))))))
+            (and-let* ((reason (fate/review--fold-reason file)))
+              (propertize (concat "  " reason) 'font-lock-face 'shadow))))))
       (magit-insert-section-body
         (cond
           ((plist-get file :binary) (insert "      (binary file)\n"))
+          ((plist-get file :submodule)
+           (insert "      (submodule " (plist-get file :submodule) ")\n"))
           ((= 0 (hash-table-count (plist-get file :lines)))
            (insert "      (no changes to the content)\n"))
           (t
@@ -746,7 +823,9 @@ Do not insert its diff yet if HIDE is non-nil."
                   (_(not (string-blank-p body))))
         (magit-insert-section (fate-review-description nil t)
           (magit-insert-heading "Description")
-          (insert (forge--fontify-markdown body) "\n")))
+          (insert (fate/review--wrap (forge--fontify-markdown body)
+                                     (or fate-review--width 80))
+                  "\n")))
       (insert "\n"))))
 
 (defun fate/review--section (type &optional value)
@@ -852,7 +931,7 @@ Rendering everything at once makes opening a big pull-request slow."
                  (fold (if was
                            (oref was hidden)
                          (or (fate/review--viewed-p file)
-                             (fate/review--large-p file))))
+                             (fate/review--fold-reason file))))
                  (later (and (not fold)
                              (< (decf budget (hash-table-count
                                               (plist-get file :lines)))
@@ -1123,7 +1202,22 @@ line at point or on the lines in the region, on the side point is on."
                     (user-error "No draft at point"))))
     (when (y-or-n-p "Delete this draft? ")
       (fate/review--set-draft draft t)
-      (fate/review--update (fate/review--path draft)))))
+      (fate/review--update (fate/review--path draft)
+                           ;; Stay on the thread of a reply.
+                           (plist-get draft :thread))
+      ;; And else on the line the draft was about.
+      (when-let* ((line (plist-get draft :line))
+                  (section (fate/review--section 'fate-review-file-section
+                                                 (plist-get draft :path)))
+                  (match (save-excursion
+                           (goto-char (oref section start))
+                           (text-property-search-forward
+                            'fate-review-row line
+                            (if (eq (plist-get draft :side) 'old)
+                                (lambda (line row) (eql line (car row)))
+                              (lambda (line row) (eql line (cdr row)))))))
+                  (_(< (prop-match-beginning match) (oref section end))))
+        (goto-char (prop-match-beginning match))))))
 
 (defun fate/review-submit ()
   "Submit the review: all drafts, a summary and a verdict.
@@ -1264,7 +1358,8 @@ A viewed file is unmarked again once a later push changes it."
   "Visit the line at point, of the thread or the file at point.
 If the pull-request is checked out in some worktree, visit the file
 there, where LSP and everything else works, else a blob of it.  The
-old side is always a blob."
+old side is always a blob.  The review keeps the whole frame for when
+you come back to it; beside a file its two columns would not fit."
   (interactive)
   (pcase-let ((`(,path ,old-path ,side ,line) (fate/review--location)))
     (with-slots (base-rev head-rev) forge-buffer-topic
@@ -1272,12 +1367,12 @@ old side is always a blob."
                                      (magit-list-worktrees)))))
         (cond
           ((eq side 'old)
-           (magit-find-file-other-window
+           (magit-find-file
             (magit-git-string "merge-base" base-rev head-rev) old-path))
           (worktree
-           (find-file-other-window (expand-file-name path worktree)))
+           (find-file (expand-file-name path worktree)))
           (t
-           (magit-find-file-other-window head-rev path)
+           (magit-find-file head-rev path)
            (message "Showing a blob; check the pull-request out \
 \(`forge-checkout-worktree') to visit the real file")))))
     (when line
