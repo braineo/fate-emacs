@@ -259,13 +259,17 @@ bold cyan => dim syntax"
       `((body . ,(plist-get draft :body))
         (position . ,(fate/review--gitlab-position pullreq draft))))))
 
-(cl-defgeneric fate/review--verdicts (repo)
+(cl-defgeneric fate/review--verdicts (repo pullreq)
   "Return the verdicts a review can have, for `read-multiple-choice'.")
 
-(cl-defmethod fate/review--verdicts ((_ forge-github-repository))
-  '((?c "comment") (?a "approve") (?r "request changes")))
+(cl-defmethod fate/review--verdicts ((repo forge-github-repository) pullreq)
+  ;; Github refuses a verdict on one's own pull-request.
+  (if (equal (oref pullreq author)
+             (ghub--username (oref repo apihost)))
+      '((?c "comment"))
+    '((?c "comment") (?a "approve") (?r "request changes"))))
 
-(cl-defmethod fate/review--verdicts ((_ forge-gitlab-repository))
+(cl-defmethod fate/review--verdicts ((_ forge-gitlab-repository) _pullreq)
   '((?c "comment") (?a "approve")))
 
 (cl-defgeneric fate/review--submit (repo pullreq drafts verdict body done)
@@ -1134,16 +1138,26 @@ C-c C-c asks for the verdict and submits it with %d draft(s)"
 (defun fate/review--publish (repo pullreq review body)
   (let* ((drafts (buffer-local-value 'fate-review--store review))
          (drafts (plist-get drafts :drafts))
-         (verdict (car (read-multiple-choice
-                        (format "Submit %d draft%s and"
-                                (length drafts) (if (cdr drafts) "s" ""))
-                        (fate/review--verdicts repo)))))
+         (verdicts (fate/review--verdicts repo pullreq))
+         (verdict (car (if (cdr verdicts)
+                           (read-multiple-choice
+                            (format "Submit %d draft%s and"
+                                    (length drafts) (if (cdr drafts) "s" ""))
+                            verdicts)
+                         (car verdicts)))))
+    (condition-case err
+        (fate/review--submit repo pullreq drafts verdict body
+                             (lambda (draft)
+                               (with-current-buffer review
+                                 (fate/review--set-draft draft t))))
+      ;; Part of it may have been sent: show what the server has now and
+      ;; keep the summary buffer open for another attempt.
+      (error (with-current-buffer review
+               (setq fate-review--threads 'unset)
+               (fate/review--refresh))
+             (signal (car err) (cdr err))))
     (with-current-buffer review
-      (setq fate-review--threads 'unset))
-    (fate/review--submit repo pullreq drafts verdict body
-                         (lambda (draft)
-                           (with-current-buffer review
-                             (fate/review--set-draft draft t))))))
+      (setq fate-review--threads 'unset))))
 
 ;;; Commands
 
