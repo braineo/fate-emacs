@@ -16,6 +16,7 @@
 ;; - `d' / `D' preview the change as a diff (Emacs 31
 ;;   `multi-file-diff-no-select'); drop hunks with M-k, apply with C-c RET a.
 ;; - `a' / `A' replace directly; lines changed since the search are skipped.
+;; - `<' / `>' show context lines before / after each match (rg -B / -A).
 ;; - Results refresh on `g' and whenever a file under the search dir is saved.
 ;; - Like VSCode, results stop at `fate-rg-max-results'.
 ;;
@@ -89,6 +90,10 @@
 (defvar fate-rg--regexp nil)
 (defvar fate-rg--include nil)
 (defvar fate-rg--exclude nil)
+(defvar fate-rg--before nil "Context lines shown before each match, nil for none.")
+(defvar fate-rg--after nil "Context lines shown after each match, nil for none.")
+(defvar fate-rg--context nil
+  "Hash table FILE -> context lines, each (FILE LINE TEXT nil), display only.")
 (defvar fate-rg--dismissed nil
   "Files and (FILE . TEXT) lines left out of the results.")
 (defvar fate-rg--proc nil)
@@ -121,6 +126,8 @@ characters relative to TEXT.")
    (when fate-rg--word '("--word-regexp"))
    (fate/rg--globs fate-rg--include "")
    (fate/rg--globs fate-rg--exclude "!")
+   (when fate-rg--before (list (format "--before-context=%d" fate-rg--before)))
+   (when fate-rg--after (list (format "--after-context=%d" fate-rg--after)))
    (when fate-rg--replace (list (concat "--replace=" fate-rg--replace)))
    (list (concat "--regexp=" fate-rg--keyword)
          "--" (file-local-name fate-rg--dir))))
@@ -135,25 +142,27 @@ characters relative to TEXT.")
 
 (defun fate/rg--parse (line cache)
   "Return (FILE LINE TEXT SPANS) for an rg --json match LINE, else nil.
+A context line gives (FILE LINE TEXT nil context).
 CACHE is a hash table for per-file values."
   (let ((json (ignore-errors
                 (json-parse-string line :object-type 'alist :array-type 'list
                                    :null-object nil :false-object nil))))
-    (when (equal (alist-get 'type json) "match")
+    (when-let* ((type (car (member (alist-get 'type json) '("match" "context")))))
       (let-alist (alist-get 'data json)
         (when .path.text
-          (let ((file (with-memoization (gethash .path.text cache)
-                        (concat (file-remote-p fate-rg--dir)
-                                (expand-file-name .path.text fate-rg--dir)))))
-            (if .lines.text
-                (fate/rg--parse-text file .line_number .lines.text .submatches)
-              ;; Not valid UTF-8 (GBK...): rg sends base64 bytes, decode them
-              ;; the way Emacs decodes the file.
-              (fate/rg--parse-bytes
-               file .line_number (base64-decode-string .lines.bytes) .submatches
-               (with-memoization (gethash (cons 'coding file) cache)
-                 (coding-system-change-eol-conversion
-                  (fate/rg--file-coding file) 'unix))))))))))
+          (let* ((file (with-memoization (gethash .path.text cache)
+                         (concat (file-remote-p fate-rg--dir)
+                                 (expand-file-name .path.text fate-rg--dir))))
+                 (m (if .lines.text
+                        (fate/rg--parse-text file .line_number .lines.text .submatches)
+                      ;; Not valid UTF-8 (GBK...): rg sends base64 bytes, decode
+                      ;; them the way Emacs decodes the file.
+                      (fate/rg--parse-bytes
+                       file .line_number (base64-decode-string .lines.bytes) .submatches
+                       (with-memoization (gethash (cons 'coding file) cache)
+                         (coding-system-change-eol-conversion
+                          (fate/rg--file-coding file) 'unix))))))
+            (if (equal type "match") m (append m '(context)))))))))
 
 (defun fate/rg--rep (m)
   "Replacement of submatch M as rg sent it, raw bytes if not UTF-8."
@@ -224,7 +233,8 @@ CACHE is a hash table for per-file values."
                   (when group
                     (fate/rg--add-group (cons (car group) (nreverse (cdr group))))
                     (setq group nil)))))
-    (setq fate-rg--results nil)
+    (setq fate-rg--results nil
+          fate-rg--context (make-hash-table :test #'equal))
     (with-current-buffer fate-rg-buffer
       (let ((inhibit-read-only t)) (erase-buffer)))
     (setq fate-rg--proc
@@ -240,7 +250,9 @@ CACHE is a hash table for per-file values."
                  ;; `process-live-p' here, only whether we stopped it.
                  (dolist (l (butlast lines))
                    (if-let* ((m (and (not stopped) (fate/rg--parse l cache))))
-                       (unless (fate/rg--dismissed-p m)
+                       (cond
+                        ((nth 4 m) (push m (gethash (car m) fate-rg--context)))
+                        ((not (fate/rg--dismissed-p m))
                          ;; rg prints each file's matches together.
                          (unless (equal (car m) (car group))
                            (funcall flush)
@@ -249,7 +261,7 @@ CACHE is a hash table for per-file values."
                          (when (>= (cl-incf count) fate-rg-max-results)
                            (push (format "stopped at %d results, refine the search" count) errors)
                            (setq stopped t)
-                           (delete-process p)))
+                           (delete-process p))))
                      (unless (or (string-empty-p l) (string-prefix-p "{" l))
                        (push l errors))))
                  (fate/rg--update-header))))
@@ -352,11 +364,14 @@ A buffer decoded with DOS line endings holds \\r\\n as \\n, so drop the
   ;; ▾ icon name  dir                    3
   ;;      12  matched line
   (pcase-let* ((`(,file . ,matches) group)
+               (rows (sort (append matches (and fate-rg--context
+                                                 (gethash file fate-rg--context)))
+                           :key #'cadr))
                (name (file-name-nondirectory file))
                (dir (directory-file-name
                      (file-relative-name (file-name-directory file) fate-rg--dir)))
                (count (number-to-string (length matches)))
-               (width (length (number-to-string (apply #'max (mapcar #'cadr matches))))))
+               (width (length (number-to-string (apply #'max (mapcar #'cadr rows))))))
     (insert (propertize
              (concat (propertize "▾" 'face 'fate-rg-chevron) " "
                      (fate/rg--icon name)
@@ -367,12 +382,15 @@ A buffer decoded with DOS line endings holds \\r\\n as \\n, so drop the
              'fate-rg-item file)
             ;; A taller file line puts a little air between files.
             (if (bobp) "\n" (propertize "\n" 'line-height 1.6)))
-    (dolist (m matches)
+    (dolist (m rows)
       (let ((num (format (format "    %%%dd  " width) (nth 1 m))))
         (insert (propertize
                  (concat (propertize num 'face 'fate-rg-line-number)
-                         (fate/rg--preview (nth 2 m) (nth 3 m)))
-                 'fate-rg-item m
+                         (if (nth 4 m)
+                             (propertize (fate/rg--preview (nth 2 m) nil) 'face 'shadow)
+                           (fate/rg--preview (nth 2 m) (nth 3 m))))
+                 ;; Context lines open like matches but aren't results.
+                 (if (nth 4 m) 'fate-rg-context 'fate-rg-item) m
                  ;; Wrapped lines continue under the text, not the number.
                  'wrap-prefix (make-string (length num) ?\s))
                 "\n")))))
@@ -427,7 +445,9 @@ A buffer decoded with DOS line endings holds \\r\\n as \\n, so drop the
       (widen)
       (goto-char (point-min))
       (forward-line (1- line))
-      (forward-char (car (car (nth 1 (fate/rg--for-buffer text spans)))))
+      (if spans
+          (forward-char (car (car (nth 1 (fate/rg--for-buffer text spans)))))
+        (back-to-indentation))
       (recenter)
       (pulse-momentary-highlight-one-line))
     win))
@@ -448,19 +468,24 @@ A buffer decoded with DOS line endings holds \\r\\n as \\n, so drop the
     (put-text-property (point) (1+ (point)) 'display
                        (if (outline-invisible-p (line-end-position)) "▸" "▾"))))
 
+(defun fate/rg--line ()
+  "The match or context line at point, nil on a file line."
+  (or (get-text-property (line-beginning-position) 'fate-rg-context)
+      (and (consp (fate/rg--item)) (fate/rg--item))))
+
 (defun fate/rg-preview ()
   "Show the match at point in the other window, stay in the panel."
   (interactive)
-  (if (consp (fate/rg--item))
-      (fate/rg--goto-match (fate/rg--item))
+  (if-let* ((m (fate/rg--line)))
+      (fate/rg--goto-match m)
     (fate/rg-toggle)))
 
 (defun fate/rg-open ()
   "Open the match at point and go there."
   (interactive)
-  (if (not (consp (fate/rg--item)))
+  (if (not (fate/rg--line))
       (fate/rg-toggle)
-    (let ((win (fate/rg--goto-match (fate/rg--item))))
+    (let ((win (fate/rg--goto-match (fate/rg--line))))
       (when (eq (window-buffer win) fate-rg--preview-buffer)
         (setq fate-rg--preview-buffer nil)) ; opened for real now
       (select-window win))))
@@ -505,7 +530,10 @@ A buffer decoded with DOS line endings holds \\r\\n as \\n, so drop the
                     (when fate-rg--include
                       (propertize (concat "  +" fate-rg--include) 'face 'shadow))
                     (when fate-rg--exclude
-                      (propertize (concat "  −" fate-rg--exclude) 'face 'shadow))))
+                      (propertize (concat "  −" fate-rg--exclude) 'face 'shadow))
+                    (when (or fate-rg--before fate-rg--after)
+                      (propertize (format "  ↑%d ↓%d" (or fate-rg--before 0) (or fate-rg--after 0))
+                                  'face 'shadow))))
              (right (concat
                      (cond ((equal fate-rg--status "searching...") "searching…")
                            ((and fate-rg--status (not fate-rg--results)) "rg error")
@@ -641,16 +669,20 @@ Dismissals last until the search term or an option changes."
   `(defun ,name ()
      ,(format "%s and search again." (if toggle (format "Toggle %s" prompt) prompt))
      (interactive)
-     (setq ,var ,(if toggle
-                     `(not ,var)
-                   `(let ((s (read-string ,(concat prompt ": ") ,var)))
-                      (unless (string-empty-p s) s)))
+     (setq ,var ,(pcase toggle
+                   ('number `(let ((n (read-number ,(concat prompt ": ") (or ,var 0))))
+                               (and (> n 0) n)))
+                   ('nil `(let ((s (read-string ,(concat prompt ": ") ,var)))
+                            (unless (string-empty-p s) s)))
+                   (_ `(not ,var)))
            fate-rg--dismissed nil)
      (fate/rg--search)))
 
 (fate/rg--defset fate/rg-set-search fate-rg--keyword "Search")
 (fate/rg--defset fate/rg-set-include fate-rg--include "Files to include")
 (fate/rg--defset fate/rg-set-exclude fate-rg--exclude "Files to exclude")
+(fate/rg--defset fate/rg-set-before fate-rg--before "Context lines before" number)
+(fate/rg--defset fate/rg-set-after fate-rg--after "Context lines after" number)
 (fate/rg--defset fate/rg-toggle-case fate-rg--case "match case" t)
 (fate/rg--defset fate/rg-toggle-word fate-rg--word "whole word" t)
 (fate/rg--defset fate/rg-toggle-regexp fate-rg--regexp "regexp" t)
@@ -712,7 +744,12 @@ Dismissals last until the search term or an option changes."
      :description (lambda () (fate/rg--desc "Include" fate-rg--include)))
     ("e" fate/rg-set-exclude :transient t
      :description (lambda () (fate/rg--desc "Exclude" fate-rg--exclude)))
-    ("k" "Dismiss at point" fate/rg-dismiss)]]
+    ("k" "Dismiss at point" fate/rg-dismiss)]
+   ["Context"
+    ("<" fate/rg-set-before :transient t
+     :description (lambda () (fate/rg--desc "Before" (and fate-rg--before (number-to-string fate-rg--before)))))
+    (">" fate/rg-set-after :transient t
+     :description (lambda () (fate/rg--desc "After " (and fate-rg--after (number-to-string fate-rg--after)))))]]
   [["Preview"
     ("d" "Diff at point" fate/rg-diff-at-point)
     ("D" "Diff all" fate/rg-diff-all)]
@@ -735,6 +772,8 @@ Dismissals last until the search term or an option changes."
   "R" #'fate/rg-replace-off
   "i" #'fate/rg-set-include
   "e" #'fate/rg-set-exclude
+  "<" #'fate/rg-set-before
+  ">" #'fate/rg-set-after
   "c" #'fate/rg-toggle-case
   "w" #'fate/rg-toggle-word
   "x" #'fate/rg-toggle-regexp

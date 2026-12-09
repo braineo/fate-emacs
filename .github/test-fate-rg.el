@@ -48,8 +48,10 @@
     (while (equal fate-rg--status "searching...")
       (accept-process-output nil 0.05))))
 
-(cl-defun frg-test--search (keyword &key replace regexp case word include exclude)
+(cl-defun frg-test--search (keyword &key replace regexp case word include exclude before after)
   (setq fate-rg--keyword keyword
+        fate-rg--before before
+        fate-rg--after after
         fate-rg--dir frg-test--dir
         fate-rg--replace replace
         fate-rg--regexp regexp
@@ -361,6 +363,20 @@
       (should (equal (nth 2 (fate/rg--item)) "foo b\n"))
       (fate/rg-next)               ; last match: stays put
       (should (equal (nth 2 (fate/rg--item)) "foo b\n")))))
+
+(ert-deftest frg-context-lines ()
+  (frg-test--with-files '(("a.txt" . "a\nb\nfoo\nc\nd\ne\n"))
+    (frg-test--search "foo" :before 1 :after 2 :replace "X")
+    (should (= (frg-test--count) 1))    ; context lines are not results
+    (with-current-buffer fate-rg-buffer
+      (should (equal (mapcar (lambda (l) (string-trim (replace-regexp-in-string "[^ -~]" "" l)))
+                             (split-string (buffer-substring-no-properties (point-min) (point-max)) "\n" t))
+                     '("a.txt 1" "2  b" "3  fooX" "4  c" "5  d")))
+      (goto-char (point-min))
+      (fate/rg-next)
+      (should (equal (nth 1 (fate/rg--item)) 3)))
+    (frg-test--replace-all)
+    (should (equal (frg-test--bytes "a.txt") "a\nb\nX\nc\nd\ne\n"))))
 
 (provide 'test-fate-rg)
 ;;; test-fate-rg.el ends here
