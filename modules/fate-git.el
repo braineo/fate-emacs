@@ -70,8 +70,7 @@
       (message "Copied \"%s\"" ref)))
   (keymap-set magit-mode-map "C-c M-w" #'fate/forge-copy-topic-reference)
   ;; Code review, see user-lisp/fate-review.el
-  (keymap-set forge-pullreq-mode-map "C-c C-d" #'fate/review-diff)
-  (keymap-set forge-pullreq-mode-map "C-c C-t" #'fate/review-threads)
+  (keymap-set forge-pullreq-mode-map "C-c C-d" #'fate/review)
 
   ;; Add user name highlight
   (font-lock-add-keywords 'forge-post-mode

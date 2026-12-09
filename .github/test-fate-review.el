@@ -52,6 +52,38 @@
                              `((line_code . ,(concat (sha1 "f.txt") "_3_2"))
                                (type . "new")
                                (new_line . 2))))
+              ;; Threads go below their lines, in order, and do not
+              ;; disturb the positions of the diff lines around them.
+              (let ((inhibit-read-only t))
+                (fate/review--insert-threads
+                 (list '(:id "1" :path "f.txt" :side old :line 2
+                         :comments (("al" "2026-01-01T00:00:00Z" "- on b")))
+                       '(:id "2" :path "f.txt" :side new :line 5
+                         :comments (("al" "2026-01-01T00:00:00Z" "on d, the last line")))
+                       '(:id "3" :path "f.txt" :side new :line 5 :resolved t
+                         :comments (("bo" "2026-01-01T00:00:00Z" "also on d")))
+                       '(:id "4" :path "gone.txt" :side new :line nil :orig-line 9
+                         :comments (("al" "2026-01-01T00:00:00Z" "outdated"))))))
+              (should (equal (at " a")  '(?\s 1 1)))
+              (should (equal (at "+B1") '(?+ 3 2)))
+              (should (equal (at " d")  '(?\s 4 5)))
+              (should (string-match-p
+                       "^-b\n● Thread · al · 1 comment\n\\(?:.*\n\\)*?\\+B1\n"
+                       (buffer-string)))
+              (should (string-match-p
+                       "^ d\n● Thread[^z]*on d, the last line[^z]*✓ Resolved[^z]*also on d[^z]*Threads outside this diff\n● Thread · al · 1 comment · gone.txt:9 (outdated)"
+                       (buffer-string)))
+              (dolist (text '("on b" "also on d" "outdated"))
+                (goto-char (point-min))
+                (search-forward text)
+                (should (equal (plist-get (fate/review--thread-at-point) :id)
+                               (pcase text ("on b" "1") ("also on d" "3") (_ "4"))))
+                (should-error (fate/review--line (point)) :type 'user-error))
+              ;; The hunk grew to hold the threads after its last line.
+              (goto-char (point-min))
+              (search-forward "also on d")
+              (should (magit-hunk-section-p
+                       (oref (magit-current-section) parent)))
               (goto-char (point-min))
               (should-error (fate/review--line (point)) :type 'user-error))))
       (delete-directory dir t))))
