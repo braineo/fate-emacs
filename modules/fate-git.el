@@ -69,13 +69,17 @@
       (kill-new ref)
       (message "Copied \"%s\"" ref)))
   (keymap-set magit-mode-map "C-c M-w" #'fate/forge-copy-topic-reference)
+  ;; Code review, see user-lisp/fate-review.el
+  (keymap-set forge-pullreq-mode-map "C-c C-d" #'fate/review-diff)
+  (keymap-set forge-pullreq-mode-map "C-c C-t" #'fate/review-threads)
 
   ;; Add user name highlight
   (font-lock-add-keywords 'forge-post-mode
    '(("\\(?:^\\|[^[:alnum:]]\\)\\(@[[:alnum:]._-]+\\)" 1 'markdown-link-face)))
   :custom
   (forge-post-mode-hook '(visual-line-mode
-                           fate/forge-user-reference-setup) "exclude flyspell since jinx is running."))
+                           fate/forge-user-reference-setup
+                           fate/review-image-setup) "exclude flyspell since jinx is running."))
 
 (use-package git-modes
   :defer t)
