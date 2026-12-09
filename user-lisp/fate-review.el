@@ -149,7 +149,9 @@ a list of (AUTHOR CREATED BODY).")
                                    (let-alist comment
                                      (list .author.login .createdAt .body)))
                                  comments)))))
-   (let-alist (ghub-query
+   ;; The value is the cons (data . ALIST), not an alist with a data key.
+   (let-alist (cdr
+               (ghub-query
                 '(query
                   (repository
                    [(owner $owner String!) (name $name String!)]
@@ -164,8 +166,8 @@ a list of (AUTHOR CREATED BODY).")
                 `((owner . ,(oref repo owner))
                   (name . ,(oref repo name))
                   (number . ,(oref pullreq number)))
-                :synchronous t :auth 'forge :host (oref repo apihost))
-     .data.repository.pullRequest.reviewThreads)))
+                :synchronous t :auth 'forge :host (oref repo apihost)))
+     .repository.pullRequest.reviewThreads)))
 
 (cl-defmethod fate/review--threads ((_ forge-gitlab-repository) pullreq)
   (mapcan
@@ -389,11 +391,14 @@ a list of (AUTHOR CREATED BODY).")
   "List the review threads of PULLREQ."
   (interactive (list (fate/review--pullreq)))
   (let ((repo (forge-get-repository pullreq)))
-    (magit-setup-buffer #'fate-review-mode nil
-      :buffer (format "*forge-review: %s %s*"
-                      (oref repo slug) (oref pullreq slug))
-      :directory (or (forge-get-worktree repo) "/")
-      (forge-buffer-topic pullreq))))
+    ;; Magit carries the section at point over as the previous section;
+    ;; coming from the diff that is a hunk, which cannot be painted here.
+    (with-temp-buffer
+      (magit-setup-buffer #'fate-review-mode nil
+        :buffer (format "*forge-review: %s %s*"
+                        (oref repo slug) (oref pullreq slug))
+        :directory (or (forge-get-worktree repo) "/")
+        (forge-buffer-topic pullreq)))))
 
 ;;; Images
 
