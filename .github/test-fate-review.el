@@ -226,13 +226,64 @@ Binary files /dev/null and b/pic.png differ
       (should (equal (fate/review--fold-reason f) "large diff"))
       (should-not (fate/review--fold-reason renamed))
       (dolist (path '("Cargo.lock" "web/package-lock.json" "a/b/go.sum"
-                      "static/app.min.js"))
+                      "static/app.min.js" "locale/zh_CN/messages.po"))
         (should (equal (fate/review--fold-reason
                         (plist-put (copy-sequence renamed) :path path))
                        "generated")))
-      (dolist (path '("Cargo.lock.rs" "src/unlock.rs" "admin.js"))
+      (dolist (path '("Cargo.lock.rs" "src/unlock.rs" "admin.js" "repo.py"))
         (should-not (fate/review--fold-reason
-                     (plist-put (copy-sequence renamed) :path path)))))))
+                     (plist-put (copy-sequence renamed) :path path))))
+      ;; What the repository says about a file counts for more.
+      (should (equal (fate/review--fold-reason
+                      (append '(:generated t) renamed))
+                     "generated"))
+      (should-not (fate/review--fold-reason
+                   (append '(:generated no :path "Cargo.lock") renamed))))))
+
+(ert-deftest frv-test-generated-attributes ()
+  "The attributes of the head commit say which files are generated."
+  (skip-unless frv-test--usable)
+  (let* ((dir (file-name-as-directory (make-temp-file "frv test " t)))
+         (default-directory dir)
+         (process-environment
+          (append '("GIT_AUTHOR_NAME=t" "GIT_AUTHOR_EMAIL=t@t"
+                    "GIT_COMMITTER_NAME=t" "GIT_COMMITTER_EMAIL=t@t")
+                  process-environment))
+         (paths '("api.ts" "blob.dat" "gen/types.ts" "package-lock.json"
+                  "plain.c" "quiet.ts")))
+    (unwind-protect
+        (progn
+          (call-process "git" nil nil nil "init" "-q")
+          (make-directory "gen")
+          (dolist (path paths) (write-region "one\n" nil path))
+          (call-process "git" nil nil nil "add" ".")
+          (call-process "git" nil nil nil "commit" "-qm" "one")
+          (dolist (path paths) (write-region "two\n" nil path))
+          (write-region "gen/* linguist-generated=true
+api.ts gitlab-generated
+package-lock.json -linguist-generated
+quiet.ts -diff
+blob.dat binary
+" nil ".gitattributes")
+          (call-process "git" nil nil nil "add" ".")
+          (call-process "git" nil nil nil "commit" "-qm" "two")
+          ;; They are read from the commit, not from the worktree.
+          (delete-file ".gitattributes")
+          (should (equal (mapcar (lambda (file)
+                                   (cons (plist-get file :path)
+                                         (fate/review--fold-reason file)))
+                                 (fate/review--diff
+                                  (forge-pullreq
+                                   :id "P" :number 7 :slug "#7"
+                                   :base-rev (magit-rev-parse "HEAD~1")
+                                   :head-rev (magit-rev-parse "HEAD"))))
+                         ;; Without a diff a text file is generated too,
+                         ;; a binary one is just that.
+                         '((".gitattributes") ("api.ts" . "generated")
+                           ("blob.dat") ("gen/types.ts" . "generated")
+                           ("package-lock.json") ("plain.c")
+                           ("quiet.ts" . "generated")))))
+      (delete-directory dir t))))
 
 (ert-deftest frv-test-submodule ()
   "A submodule is shown as the commits it moves between, without lines."

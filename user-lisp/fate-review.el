@@ -56,8 +56,12 @@ Such a file starts out folded, like one that was viewed already."
           (regexp-opt '("Cargo.lock" "package-lock.json" "yarn.lock"
                         "pnpm-lock.yaml" "go.sum" "poetry.lock" "uv.lock"
                         "Gemfile.lock" "composer.lock" "flake.lock"))
-          "\\|.*\\.min\\.\\(?:js\\|css\\)\\)\\'")
-  "Regexp matching files nobody writes by hand, which start out folded."
+          "\\|.*\\.\\(?:min\\.\\(?:js\\|css\\)\\|po\\)\\)\\'")
+  "Regexp matching files nobody reads line by line, which start out folded.
+What the repository says in its .gitattributes comes first: a file is
+generated if linguist-generated (Github) or gitlab-generated is set
+for it, and is not if one of them is unset or false.  So is a text
+file whose diff is turned off with -diff, the older way to say it."
   :type 'regexp
   :group 'forge)
 
@@ -173,6 +177,35 @@ line's own number unless it is a context line; Gitlab needs both."
                   slug))
     (concat base-rev "..." head-rev)))
 
+(defun fate/review--mark-generated (files rev)
+  "Note in FILES what the attributes at REV say about them being generated.
+Their :generated becomes t, `no', or nil if nothing is said."
+  (when files
+    (let ((said (make-hash-table :test #'equal)))
+      ;; ponytail: the paths are arguments, of which the system takes a
+      ;; couple of megabytes; feed them to --stdin if that is ever short.
+      (pcase-dolist (`(,path ,attribute ,value)
+                     (seq-partition
+                      (apply #'magit-git-items "check-attr" "-z"
+                             (concat "--source=" rev)
+                             "linguist-generated" "gitlab-generated"
+                             "diff" "text" "--"
+                             (mapcar (##plist-get % :path) files))
+                      3))
+        (push (cons attribute value) (gethash path said)))
+      (dolist (file files)
+        (let* ((attributes (gethash (plist-get file :path) said))
+               (marks (list (cdr (assoc "linguist-generated" attributes))
+                            (cdr (assoc "gitlab-generated" attributes)))))
+          (plist-put
+           file :generated
+           (cond ((seq-intersection marks '("set" "true")) t)
+                 ((seq-intersection marks '("unset" "false")) 'no)
+                 ;; The binary macro turns off text as well.
+                 ((and (equal (cdr (assoc "diff" attributes)) "unset")
+                       (not (equal (cdr (assoc "text" attributes)) "unset")))
+                  t))))))))
+
 (defun fate/review--diff (pullreq)
   "Return the parsed diff of PULLREQ, as the forge sees it."
   (let ((range (fate/review--range pullreq)))
@@ -198,6 +231,7 @@ line's own number unless it is a context line; Gitlab needs both."
                              "diff" "--color=always" "--color-moved=blocks"
                              "--color-moved-ws=allow-indentation-change")
                        "^\\(?:\e\\[[0-9;]*m\\)*diff --git ")))
+        (fate/review--mark-generated files (oref pullreq head-rev))
         files))))
 
 (defun fate/review--tame-patch ()
@@ -566,7 +600,10 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
 
 (defun fate/review--fold-reason (file)
   "Return why FILE starts out folded though it was not viewed, if it does."
-  (cond ((string-match-p fate/review-generated-files (plist-get file :path))
+  (cond ((pcase (plist-get file :generated)
+           ('nil (string-match-p fate/review-generated-files
+                                 (plist-get file :path)))
+           (said (eq said t)))
          "generated")
         ((> (hash-table-count (plist-get file :lines)) fate/review-large-diff)
          "large diff")))
@@ -814,7 +851,10 @@ Do not insert its diff yet if HIDE is non-nil."
               (propertize (concat "  " reason) 'font-lock-face 'shadow))))))
       (magit-insert-section-body
         (cond
-          ((plist-get file :binary) (insert "      (binary file)\n"))
+          ((plist-get file :binary)
+           (insert (if (eq (plist-get file :generated) t)
+                       "      (no diff, see .gitattributes)\n"
+                     "      (binary file)\n")))
           ((plist-get file :submodule)
            (insert "      (submodule " (plist-get file :submodule) ")\n"))
           ((= 0 (hash-table-count (plist-get file :lines)))
