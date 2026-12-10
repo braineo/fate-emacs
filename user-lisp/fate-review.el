@@ -1916,12 +1916,18 @@ line at point or on the lines in the region, on the side point is on."
 
 (defun fate/review-submit ()
   "Submit the review: all drafts, a summary and a verdict.
-The summary is written first; the verdict is asked for on finishing it."
+The summary is written first; the verdict is asked for on finishing it,
+unless there is none to choose, as on a pull-request of your own."
   (interactive)
   (fate/review--write
    '(:summary t)
-   (format "Summary of the review of %s, may be empty — \
+   (format (if (cdr (fate/review--verdicts
+                     (forge-get-repository forge-buffer-topic)
+                     forge-buffer-topic))
+               "Summary of the review of %s, may be empty — \
 C-c C-c asks for the verdict and submits it with %d draft(s)"
+             "Summary of the review of %s, may be empty — \
+C-c C-c submits it as a comment with %d draft(s)")
            (oref forge-buffer-topic slug)
            (length (plist-get fate-review--store :drafts)))))
 
