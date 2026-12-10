@@ -1,0 +1,998 @@
+;;; test-fate-review.el --- Tests for fate-review -*- lexical-binding: t; -*-
+
+;; Run with `make test'.  Skipped when forge or delta is not installed (CI).
+
+;;; Code:
+
+(require 'ert)
+(require 'ert-x)
+(require 'package)
+(package-initialize)
+(add-to-list 'load-path (expand-file-name "../user-lisp" (file-name-directory
+                                                         (or load-file-name buffer-file-name))))
+(defconst frv-test--usable (and (executable-find "git") (executable-find "delta")
+                                (require 'forge nil t)))
+(when frv-test--usable
+  (let ((load-prefer-newer t)) (require 'fate-review)))
+
+(defconst frv-test--patch "\
+diff --git a/f.txt b/f.txt
+index 1111111..2222222 100644
+--- a/f.txt
++++ b/f.txt
+@@ -1,4 +1,5 @@
+ a
+-b
++B1
++B2
+ c
+ d
+diff --git a/old name.el b/new name.el
+similarity index 90%
+rename from old name.el
+rename to new name.el
+index 3333333..4444444 100644
+--- a/old name.el\t
++++ b/new name.el\t
+@@ -10,2 +10,2 @@
+ keep
+-(old)
++(new)
+diff --git a/gone.txt b/gone.txt
+deleted file mode 100644
+index 5555555..0000000
+--- a/gone.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-bye
+diff --git a/pic.png b/pic.png
+new file mode 100644
+index 0000000..6666666
+Binary files /dev/null and b/pic.png differ
+")
+
+(ert-deftest frv-test-parse-diff ()
+  "A patch is parsed into files and the positions the forges expect."
+  (skip-unless frv-test--usable)
+  (pcase-let ((`(,f ,renamed ,gone ,pic) (fate/review--parse-diff frv-test--patch)))
+    (should (equal (mapcar (lambda (file)
+                             (mapcar (lambda (key) (plist-get file key))
+                                     '(:path :old-path :status :blob :added :removed)))
+                           (list f renamed gone pic))
+                   '(("f.txt" "f.txt" "M" "2222222" 2 1)
+                     ("new name.el" "old name.el" "R" "4444444" 1 1)
+                     ("gone.txt" "gone.txt" "D" "0000000" 0 1)
+                     ("pic.png" "pic.png" "A" "6666666" 0 0))))
+    (should (plist-get pic :binary))
+    (let ((lines (plist-get f :lines)))
+      (should (equal (gethash '(old . 1) lines) '(?\s 1 1 "a")))
+      (should (eq (gethash '(old . 1) lines) (gethash '(new . 1) lines)))
+      (should (equal (gethash '(old . 2) lines) '(?- 2 2 "b")))
+      (should (equal (gethash '(new . 2) lines) '(?+ 3 2 "B1")))
+      (should (equal (gethash '(new . 3) lines) '(?+ 3 3 "B2")))
+      (should (equal (gethash '(new . 4) lines) '(?\s 3 4 "c")))
+      (should-not (gethash '(new . 9) lines))
+      (should (equal (fate/review--github-line (gethash '(old . 2) lines) "start_")
+                     '((start_line . 2) (start_side . "LEFT"))))
+      (should (equal (fate/review--github-line (gethash '(new . 3) lines) "")
+                     '((line . 3) (side . "RIGHT"))))
+      (should (equal (fate/review--gitlab-line (gethash '(new . 4) lines))
+                     '((old_line . 3) (new_line . 4))))
+      (should (equal (fate/review--gitlab-range (gethash '(new . 2) lines) "f.txt")
+                     `((line_code . ,(concat (sha1 "f.txt") "_3_2"))
+                       (type . "new")
+                       (new_line . 2)))))
+    (should (equal (gethash '(old . 11) (plist-get renamed :lines))
+                   '(?- 11 11 "(old)")))))
+
+(ert-deftest frv-test-render ()
+  "Files are shown side by side with their threads below the right lines."
+  (skip-unless frv-test--usable)
+  (with-temp-buffer
+    (magit-section-mode)
+    (setq fate-review--rendered (make-hash-table :test #'equal)
+          fate-review--width 80
+          fate-review--files (fate/review--parse-diff frv-test--patch)
+          fate-review--store '(:viewed (("gone.txt" . "0000000")
+                                        ("new name.el" . "stale"))))
+    (let ((inhibit-read-only t)
+          (items (list '(:id "1" :path "f.txt" :side old :line 2
+                         :comments (("al" "2026-01-01T00:00:00Z" "on old b")))
+                       '(:id "2" :path "f.txt" :side new :line 3 :resolved t
+                         :comments (("bo" "2026-01-01T00:00:00Z" "on B2")))
+                       '(:id "3" :draft t :path "f.txt" :side new :line 3
+                         :body "my draft"))))
+      (magit-insert-section (root)
+        (dolist (file fate-review--files)
+          (fate/review--insert-file file items (fate/review--viewed-p file)))))
+    (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+      ;; Headings, viewed marks (a stale blob does not count), counts.
+      (should (string-match-p "^○ M f.txt  \\+2 −1  1 open of 2 threads  ✎ 1$" text))
+      (should (string-match-p "^○ R old name.el → new name.el  \\+1 −1$" text))
+      (should (string-match-p "^✓ D gone.txt" text))
+      (should (string-match-p "(binary file)" text))
+      ;; Each thread follows the row that shows its line.
+      (should (string-match-p
+               "2│b +│ +│ *\n● Thread · al · 1 comment\n[^z]*?on old b[^z]*? 3│B2 *\n✓ Resolved · bo[^z]*?✎ Draft\nyou draft, not sent\nmy draft"
+               text)))
+    (cl-flet ((row (re &optional right)
+                (goto-char (point-min))
+                (re-search-forward re)
+                ;; Inside the right column, not merely at the end of the line.
+                (when right
+                  (re-search-forward "│ *[0-9]*│" (pos-eol))
+                  (unless (eolp) (forward-char 1)))
+                (pcase-let ((`(,file ,side ,line) (fate/review--row (point))))
+                  (list (plist-get file :path) side line))))
+      (should (equal (row "│keep") '("new name.el" old 10)))
+      (should (equal (row "│keep" t) '("new name.el" new 10)))
+      (should (equal (row "│(old)") '("new name.el" old 11)))
+      (should (equal (row "│(old)" t) '("new name.el" new 11)))
+      ;; Only one side shows a line, so either column means that side.
+      (should (equal (row "│b") '("f.txt" old 2)))
+      (should (equal (row "│b" t) '("f.txt" old 2)))
+      (should (equal (row "^ +│ +│ +3│B2") '("f.txt" new 3)))
+      (goto-char (point-min))
+      (should-not (fate/review--row (point)))
+      (search-forward "my draft")
+      (should (equal (plist-get (fate/review--thread-at-point) :id) "3")))))
+
+(ert-deftest frv-test-diff-quality ()
+  "Moved lines are dimmed and changed words stand out in their lines."
+  (skip-unless frv-test--usable)
+  (let* ((dir (file-name-as-directory (make-temp-file "frv test " t)))
+         (default-directory dir)
+         (process-environment
+          (append '("GIT_AUTHOR_NAME=t" "GIT_AUTHOR_EMAIL=t@t"
+                    "GIT_COMMITTER_NAME=t" "GIT_COMMITTER_EMAIL=t@t")
+                  process-environment))
+         (moved "(defun a-function-that-moves ()\n  (message \"it is long enough to count\"))\n")
+         (filler (mapconcat (lambda (n) (format "line %d\n" n))
+                            (number-sequence 1 12) "")))
+    (unwind-protect
+        (progn
+          (call-process "git" nil nil nil "init" "-q")
+          (write-region (concat moved filler "(setq value 1)\n") nil "f.el")
+          (call-process "git" nil nil nil "add" "f.el")
+          (call-process "git" nil nil nil "commit" "-qm" "one")
+          (write-region (concat filler "(setq value 2)\n" moved) nil "f.el")
+          (call-process "git" nil nil nil "commit" "-qam" "two")
+          (with-temp-buffer
+            (setq fate-review--rendered (make-hash-table :test #'equal)
+                  fate-review--width 120)
+            (let* ((file (car (fate/review--diff
+                               (forge-pullreq
+                                :base-rev (magit-rev-parse "HEAD~1")
+                                :head-rev (magit-rev-parse "HEAD")))))
+                   (rows (mapcar #'car (fate/review--delta file))))
+              (cl-flet ((faces (re)
+                          (let* ((row (seq-find (##string-match re %) rows))
+                                 (pos (match-beginning 0)) faces)
+                            (while (< pos (match-end 0))
+                              (cl-pushnew (get-text-property pos 'font-lock-face row)
+                                          faces :test #'equal)
+                              (setq pos (1+ pos)))
+                            faces)))
+                (should (= (plist-get file :added) 3))
+                ;; Both the old and the new place of the moved function.
+                (should (= 2 (seq-count (##string-match-p "a-function-that-moves" %)
+                                        (split-string (mapconcat #'identity rows "\n")
+                                                      "│"))))
+                (should (seq-every-p (##memq 'ansi-color-faint (ensure-list %))
+                                     (faces "a-function-that-moves")))
+                (should-not (seq-some (##memq 'ansi-color-faint (ensure-list %))
+                                      (faces "(setq value 2)")))
+                ;; The changed digit is set apart from the rest of its line.
+                (should (cdr (cl-remove-duplicates
+                              (mapcar (lambda (face)
+                                        (plist-get (cl-find-if #'plistp (ensure-list face))
+                                                   :background))
+                                      (faces "(setq value 2)"))
+                              :test #'equal)))))))
+      (delete-directory dir t))))
+
+(ert-deftest frv-test-wrap ()
+  "Long lines of a comment are broken; hidden markup takes no room."
+  (skip-unless frv-test--usable)
+  (should (equal (fate/review--wrap "aaa bbb ccc ddd\n\n  indented eee\nxxxxxxxxxxxx" 8)
+                 "aaa bbb\nccc ddd\n\n  indent\ned eee\nxxxxxxxx\nxxxx"))
+  (should (equal (fate/review--wrap "short" 8) "short"))
+  (let ((link (concat "see " (propertize "(https://example.com/a/very/long/url)"
+                                         'invisible t)
+                      "it now")))
+    (should (equal (fate/review--wrap link 12) link)))
+  ;; In a thread, lines fit between its prefix and the edge of the window.
+  (with-temp-buffer
+    (magit-section-mode)
+    (setq fate-review--width 60)
+    (let ((inhibit-read-only t))
+      (magit-insert-section (root)
+        (fate/review--insert-thread
+         (list :id "1" :path "f" :side 'new
+               :comments `(("al" "2026-01-01T00:00:00Z"
+                            ,(mapconcat #'identity (make-list 30 "word") " ")))))))
+    (goto-char (point-min))
+    (while (not (eobp))
+      (should (<= (+ (length (get-text-property (point) 'line-prefix))
+                     (- (pos-eol) (point)))
+                  60))
+      (forward-line))
+    (should (= 30 (how-many "word" (point-min))))))
+
+(ert-deftest frv-test-fold-reason ()
+  "Generated and very large files start out folded."
+  (skip-unless frv-test--usable)
+  (let ((fate/review-large-diff 5))
+    (pcase-let ((`(,f ,renamed) (fate/review--parse-diff frv-test--patch)))
+      (should (equal (fate/review--fold-reason f) "large diff"))
+      (should-not (fate/review--fold-reason renamed))
+      (dolist (path '("Cargo.lock" "web/package-lock.json" "a/b/go.sum"
+                      "static/app.min.js" "locale/zh_CN/messages.po"))
+        (should (equal (fate/review--fold-reason
+                        (plist-put (copy-sequence renamed) :path path))
+                       "generated")))
+      (dolist (path '("Cargo.lock.rs" "src/unlock.rs" "admin.js" "repo.py"))
+        (should-not (fate/review--fold-reason
+                     (plist-put (copy-sequence renamed) :path path))))
+      ;; What the repository says about a file counts for more.
+      (should (equal (fate/review--fold-reason
+                      (append '(:generated t) renamed))
+                     "generated"))
+      (should-not (fate/review--fold-reason
+                   (append '(:generated no :path "Cargo.lock") renamed))))))
+
+(ert-deftest frv-test-generated-attributes ()
+  "The attributes of the head commit say which files are generated."
+  (skip-unless frv-test--usable)
+  (let* ((dir (file-name-as-directory (make-temp-file "frv test " t)))
+         (default-directory dir)
+         (process-environment
+          (append '("GIT_AUTHOR_NAME=t" "GIT_AUTHOR_EMAIL=t@t"
+                    "GIT_COMMITTER_NAME=t" "GIT_COMMITTER_EMAIL=t@t")
+                  process-environment))
+         (paths '("api.ts" "blob.dat" "gen/types.ts" "package-lock.json"
+                  "plain.c" "quiet.ts")))
+    (unwind-protect
+        (progn
+          (call-process "git" nil nil nil "init" "-q")
+          (make-directory "gen")
+          (dolist (path paths) (write-region "one\n" nil path))
+          (call-process "git" nil nil nil "add" ".")
+          (call-process "git" nil nil nil "commit" "-qm" "one")
+          (dolist (path paths) (write-region "two\n" nil path))
+          (write-region "gen/* linguist-generated=true
+api.ts gitlab-generated
+package-lock.json -linguist-generated
+quiet.ts -diff
+blob.dat binary
+" nil ".gitattributes")
+          (call-process "git" nil nil nil "add" ".")
+          (call-process "git" nil nil nil "commit" "-qm" "two")
+          ;; They are read from the commit, not from the worktree.
+          (delete-file ".gitattributes")
+          (should (equal (mapcar (lambda (file)
+                                   (cons (plist-get file :path)
+                                         (fate/review--fold-reason file)))
+                                 (fate/review--diff
+                                  (forge-pullreq
+                                   :id "P" :number 7 :slug "#7"
+                                   :base-rev (magit-rev-parse "HEAD~1")
+                                   :head-rev (magit-rev-parse "HEAD"))))
+                         ;; Without a diff a text file is generated too,
+                         ;; a binary one is just that.
+                         '((".gitattributes") ("api.ts" . "generated")
+                           ("blob.dat") ("gen/types.ts" . "generated")
+                           ("package-lock.json") ("plain.c")
+                           ("quiet.ts" . "generated")))))
+      (delete-directory dir t))))
+
+(ert-deftest frv-test-submodule ()
+  "A submodule is shown as the commits it moves between, without lines."
+  (skip-unless frv-test--usable)
+  (pcase-let ((`(,moved ,gone)
+               (fate/review--parse-diff "\
+diff --git a/sub b/sub
+index 6c81b4d..0a1b2c3 160000
+--- a/sub
++++ b/sub
+@@ -1 +1 @@
+-Subproject commit 6c81b4d7678859a80a3bdc0a664efa4635be24d6
++Subproject commit 0a1b2c37678859a80a3bdc0a664efa4635be24d6
+diff --git a/dead b/dead
+deleted file mode 160000
+index 6c81b4d..0000000
+--- a/dead
++++ /dev/null
+@@ -1 +0,0 @@
+-Subproject commit 6c81b4d7678859a80a3bdc0a664efa4635be24d6
+")))
+    (should (equal (plist-get moved :submodule)
+                   "6c81b4d7678859a80a3bdc0a664efa4635be24d6 → \
+0a1b2c37678859a80a3bdc0a664efa4635be24d6"))
+    (should (equal (plist-get gone :submodule)
+                   "6c81b4d7678859a80a3bdc0a664efa4635be24d6"))
+    (should (equal (plist-get gone :status) "D"))
+    (should (= 0 (hash-table-count (plist-get moved :lines))))
+    (with-temp-buffer
+      (magit-section-mode)
+      (setq fate-review--rendered (make-hash-table :test #'equal)
+            fate-review--width 80)
+      (let ((inhibit-read-only t))
+        (magit-insert-section (root)
+          (fate/review--insert-file moved nil nil)))
+      (should (string-match-p "(submodule 6c81b4d[0-9a-f]+ → 0a1b2c3[0-9a-f]+)"
+                              (buffer-string))))))
+
+(ert-deftest frv-test-tame-patch ()
+  "What delta cannot take is replaced, line for line."
+  (skip-unless frv-test--usable)
+  (with-temp-buffer
+    (insert "+a" (string #x3fffa9 #x3fffa9) "b\n"
+            "+\e[32m" (make-string 1990 ?x) "\e[1;32m" (make-string 500 ?y) "\n"
+            "+short\n"
+            "-end\e[m\n\e[31m\\ No newline at end of file\e[m\n+end\n")
+    (fate/review--tame-patch)
+    (should (equal (split-string (buffer-string) "\n")
+                   (list "+a\ufffdb"
+                         ;; Cut inside a color sequence, which must not be left half.
+                         (concat "+\e[32m" (make-string 1990 ?x)
+                                 "\e[m … 503 more characters")
+                         "+short"
+                         ;; Git's remark is not a line of its own.
+                         "-end\e[m \\ No newline at end of file\e[m"
+                         "+end" "")))))
+
+(ert-deftest frv-test-odd-content ()
+  "Lines keep their numbers after bytes that are not UTF-8, and CRLF."
+  (skip-unless frv-test--usable)
+  (let* ((dir (file-name-as-directory (make-temp-file "frv test " t)))
+         (default-directory dir)
+         (coding-system-for-write 'no-conversion)
+         (process-environment
+          (append '("GIT_AUTHOR_NAME=t" "GIT_AUTHOR_EMAIL=t@t"
+                    "GIT_COMMITTER_NAME=t" "GIT_COMMITTER_EMAIL=t@t")
+                  process-environment)))
+    (unwind-protect
+        (progn
+          (call-process "git" nil nil nil "init" "-q")
+          (write-region "one\r\ncopyright \251 2003\r\nthree\r\nfour\r\n"
+                        nil "f.txt")
+          (call-process "git" nil nil nil "add" "f.txt")
+          (call-process "git" nil nil nil "commit" "-qm" "one")
+          (write-region "one\ncopyright \251 2003\nthree\nFOUR\n" nil "f.txt")
+          (call-process "git" nil nil nil "commit" "-qam" "two")
+          (with-temp-buffer
+            (setq fate-review--rendered (make-hash-table :test #'equal)
+                  fate-review--width 120)
+            (let* ((file (car (fate/review--diff
+                               (forge-pullreq
+                                :base-rev (magit-rev-parse "HEAD~1")
+                                :head-rev (magit-rev-parse "HEAD")))))
+                   (rows (fate/review--delta file))
+                   (case-fold-search nil)
+                   (shown (lambda (re)
+                            (nth 1 (seq-find (##string-match-p re (car %))
+                                             rows)))))
+              (should (= 8 (hash-table-count (plist-get file :lines))))
+              ;; Every line of the patch is shown under its own number.
+              (dolist (side '(old new))
+                (dolist (n '(1 2 3 4))
+                  (should (seq-find (##eql n (if (eq side 'old)
+                                                 (car (nth 1 %))
+                                               (cdr (nth 1 %))))
+                                    rows))))
+              ;; No filler before the first line of the file.
+              (should (equal (nth 1 (car rows)) '(1 . 1)))
+              ;; One line for a hunk header, not a box of three.
+              (should-not (seq-find (##string-match-p "[┐┘]" (car %)) rows))
+              (should (eql 4 (car (funcall shown "four"))))
+              (should (eql 4 (cdr (funcall shown "FOUR")))))))
+      (delete-directory dir t))))
+
+;;; A whole review, with the forge stubbed out
+
+(defvar frv-test--requests nil "What would have been sent, newest first.")
+
+(defun frv-test--post-buffer ()
+  (or (seq-find (##with-current-buffer % (derived-mode-p 'forge-post-mode))
+                (buffer-list))
+      (error "No post buffer")))
+
+(defun frv-test--write (text &optional now)
+  "Replace the text of the post buffer by TEXT and finish it."
+  (with-current-buffer (frv-test--post-buffer)
+    (erase-buffer)
+    (insert text)
+    (let ((current-prefix-arg (and now '(4))))
+      (forge-post-submit))))
+
+(defun frv-test--goto (re &optional right)
+  "Go to the row matching RE, into its right column if RIGHT."
+  (goto-char (point-min))
+  (re-search-forward re)
+  (if right
+      (progn (end-of-line)
+             (search-backward "│")
+             (forward-char (if (eolp) 1 2)))
+    (goto-char (match-beginning 0))))
+
+(defmacro frv-test--with-review (&rest body)
+  "Run BODY in the review of a pull-request that changes two files.
+`repo', `pullreq' and `review', its buffer, are bound.  Nothing reaches
+a forge: requests end up in `frv-test--requests'."
+  (declare (indent 0))
+  `(let* ((dir (file-name-as-directory
+                (file-truename (make-temp-file "frv test " t))))
+          (default-directory dir)
+          (process-environment
+           (append '("GIT_AUTHOR_NAME=t" "GIT_AUTHOR_EMAIL=t@t"
+                     "GIT_COMMITTER_NAME=t" "GIT_COMMITTER_EMAIL=t@t")
+                   process-environment))
+          (filler (mapconcat (##format "line %d\n" %) (number-sequence 1 12) ""))
+          (frv-test--requests nil)
+          (magit-display-buffer-function #'display-buffer)
+          (forge-post-mode-hook nil)
+          repo pullreq review
+          (threads (list (list :id "T1" :reply-id 11 :path "f.el" :side 'new
+                               :line 13 :orig-line 13
+                               :comments '(("al" "2026-01-01T00:00:00Z"
+                                            "why two?"))))))
+     (unwind-protect
+         (progn
+           (call-process "git" nil nil nil "init" "-q")
+           (write-region (concat filler "(setq value 1)\n") nil "f.el")
+           (write-region "gone\n" nil "g.txt")
+           (call-process "git" nil nil nil "add" ".")
+           (call-process "git" nil nil nil "commit" "-qm" "one")
+           (write-region (concat filler "(setq value 2)\n(setq more 3)\n")
+                         nil "f.el")
+           (write-region "here\n" nil "g.txt")
+           (call-process "git" nil nil nil "commit" "-qam" "two")
+           (setq repo (forge-github-repository
+                       :id "R" :owner "o" :name "n"
+                       :apihost "api.github.com" :githost "github.com"))
+           (setq pullreq (forge-pullreq
+                          :id "P" :number 7 :slug "#7" :title "A change"
+                          :author "al" :state 'open :draft-p nil
+                          :body "The description."
+                          :base-ref "main" :head-ref "topic"
+                          :base-rev (magit-rev-parse "HEAD~1")
+                          :head-rev (magit-rev-parse "HEAD")))
+           (cl-letf (((symbol-function 'forge-get-repository)
+                      (lambda (&rest _) repo))
+                     ((symbol-function 'forge-get-worktree) (lambda (_) dir))
+                     ((symbol-function 'forge--post-expand-file-name)
+                      (lambda (file _)
+                        (expand-file-name (concat ".git/magit/posts/" file)
+                                          dir)))
+                     ((symbol-function 'forge-set-buffer-repository) #'ignore)
+                     ((symbol-function 'closql-reload) #'identity)
+                     ((symbol-function 'ghub--username) (lambda (&rest _) "me"))
+                     ((symbol-function 'forge--rest)
+                      (lambda (_obj method resource &optional params &rest _)
+                        (push (list method resource params) frv-test--requests)
+                        nil))
+                     ((symbol-function 'fate/review--threads)
+                      (lambda (&rest _) (copy-tree threads)))
+                     ((symbol-function 'fate/review--resolve)
+                      (lambda (_repo _pullreq thread resolved)
+                        (push (list 'resolve (plist-get thread :id) resolved)
+                              frv-test--requests))))
+             (setq review (fate/review pullreq))
+             (set-buffer review)
+             (while fate-review--pending
+               (fate/review--render-pending review))
+             ,@body))
+       (dolist (buffer (buffer-list))
+         (when (string-prefix-p dir (or (buffer-local-value 'default-directory
+                                                            buffer)
+                                        ""))
+           (with-current-buffer buffer (set-buffer-modified-p nil))
+           (kill-buffer buffer)))
+       (delete-directory dir t))))
+
+(ert-deftest frv-test-session-drafts ()
+  "Comments are drafts until submitted, and survive reopening."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (should (string-match-p "#7 A change" (buffer-string)))
+    (should (string-match-p "● Thread · al · 1 comment" (buffer-string)))
+    ;; A comment on the right column is about the new line.
+    (frv-test--goto "│(setq more 3)" t)
+    (fate/review-comment)
+    (frv-test--write "a draft")
+    (set-buffer review)
+    (let ((draft (car (plist-get fate-review--store :drafts))))
+      (should (equal (seq-map (##plist-get draft %) '(:path :side :line :body))
+                     '("f.el" new 14 "a draft")))
+      (should (equal (plist-get draft :suggestion) "(setq more 3)")))
+    (should-not frv-test--requests)
+    (should (plist-get (fate/review--thread-at-point) :draft))
+    (should (string-match-p "✎ 1 draft to submit" (buffer-string)))
+    ;; On the draft, the same key edits it.
+    (fate/review-comment)
+    (should (equal (with-current-buffer (frv-test--post-buffer)
+                     (buffer-string))
+                   "a draft"))
+    (frv-test--write "a better draft")
+    (set-buffer review)
+    (should (equal (mapcar (##plist-get % :body)
+                           (plist-get fate-review--store :drafts))
+                   '("a better draft")))
+    ;; A reply is a draft too, shown in its thread.
+    (goto-char (point-min))
+    (fate/review-next-thread)
+    (should (equal (plist-get (fate/review--thread-at-point) :id) "T1"))
+    (fate/review-comment)
+    (frv-test--write "because")
+    (set-buffer review)
+    (should (plist-get (fate/review--thread-at-point) :reply-draft))
+    (should-not frv-test--requests)
+    ;; Reopened, the drafts are still there.
+    (kill-buffer review)
+    (setq review (fate/review pullreq))
+    (set-buffer review)
+    (should (= 2 (length (plist-get fate-review--store :drafts))))
+    (should (string-match-p "a better draft" (buffer-string)))
+    ;; Deleting a draft leaves point on the line it was about.
+    (goto-char (point-min))
+    (search-forward "a better draft")
+    (cl-letf (((symbol-function 'y-or-n-p) #'always))
+      (fate/review-delete-draft))
+    (should (equal (cdr (fate/review--row (point))) '(new 14)))
+    (should (= 1 (length (plist-get fate-review--store :drafts))))
+    (should-not frv-test--requests)))
+
+(ert-deftest frv-test-session-submit ()
+  "Submitting sends the drafts as one review, replies after it."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    ;; The old side of a changed line, and three lines of the new side.
+    (frv-test--goto "│(setq value 1)")
+    (forward-char 2)
+    (fate/review-comment)
+    (frv-test--write "old remark")
+    (set-buffer review)
+    (frv-test--goto "│line 12" t)
+    (push-mark (point) t t)
+    (frv-test--goto "│(setq more 3)" t)
+    (activate-mark)
+    (fate/review-comment)
+    (with-current-buffer (frv-test--post-buffer)
+      (fate/review-insert-suggestion)
+      (should (equal (buffer-string) "```suggestion
+line 12
+\(setq value 2)
+\(setq more 3)
+```
+")))
+    (frv-test--write "range remark")
+    (set-buffer review)
+    (goto-char (point-min))
+    (fate/review-next-thread)
+    (while (plist-get (fate/review--thread-at-point) :draft)
+      (fate/review-next-thread))
+    (fate/review-comment)
+    (frv-test--write "a reply")
+    (set-buffer review)
+    (should-not frv-test--requests)
+    ;; One's own pull-request can only be commented on, so nothing is asked.
+    (oset pullreq author "me")
+    (fate/review-submit)
+    (cl-letf (((symbol-function 'read-multiple-choice)
+               (lambda (&rest _) (error "Asked for a verdict"))))
+      (frv-test--write "all in all"))
+    (set-buffer review)
+    (should-not (plist-get fate-review--store :drafts))
+    (pcase-let ((`((,m2 ,r2 ,p2) (,m1 ,r1 ,p1)) frv-test--requests))
+      (should (equal (list m1 r1) '("POST" "/repos/:owner/:repo/pulls/:number/reviews")))
+      (should (equal (alist-get 'event p1) "COMMENT"))
+      (should (equal (alist-get 'body p1) "all in all"))
+      (should (equal (alist-get 'commit_id p1) (oref pullreq head-rev)))
+      (should (equal (append (alist-get 'comments p1) nil)
+                     '(((body . "old remark") (path . "f.el")
+                        (line . 13) (side . "LEFT"))
+                       ((body . "range remark") (path . "f.el")
+                        (line . 14) (side . "RIGHT")
+                        (start_line . 12) (start_side . "RIGHT")))))
+      (should (equal (list m2 r2 p2)
+                     '("POST" "/repos/:owner/:repo/pulls/:number/comments/11/replies"
+                       ((body . "a reply"))))))
+    ;; Someone else's can be approved.
+    (setq frv-test--requests nil)
+    (oset pullreq author "al")
+    (fate/review-submit)
+    (cl-letf (((symbol-function 'read-multiple-choice)
+               (lambda (_prompt choices &rest _) (assq ?a choices))))
+      (frv-test--write ""))
+    (should (equal (mapcar (##alist-get 'event (nth 2 %)) frv-test--requests)
+                   '("APPROVE")))))
+
+(ert-deftest frv-test-session-failure ()
+  "A refused review loses neither the drafts nor the summary."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (frv-test--goto "│(setq more 3)" t)
+    (fate/review-comment)
+    (frv-test--write "a draft")
+    (set-buffer review)
+    (fate/review-submit)
+    (cl-letf (((symbol-function 'read-multiple-choice)
+               (lambda (_prompt choices &rest _) (assq ?a choices)))
+              ((symbol-function 'forge--rest)
+               (lambda (&rest _) (error "Refused"))))
+      (should-error (frv-test--write "the summary")))
+    (should (equal (with-current-buffer (frv-test--post-buffer)
+                     (string-trim (buffer-string)))
+                   "the summary"))
+    (set-buffer review)
+    (should (= 1 (length (plist-get fate-review--store :drafts))))
+    ;; The buffer still works: this used to fail on the unfetched threads.
+    (frv-test--goto "│line 12" t)
+    (fate/review-comment)
+    (with-current-buffer (seq-find (##string-match-p "review-[0-9a-f]"
+                                                     (buffer-name %))
+                                   (buffer-list))
+      (erase-buffer)
+      (insert "another")
+      (forge-post-submit))
+    (set-buffer review)
+    (should (= 2 (length (plist-get fate-review--store :drafts))))))
+
+(ert-deftest frv-test-session-colors-and-copy ()
+  "In a file the diff keeps its colors, and a region is the code of one side."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    ;; Magit paints the current section, but here only the heading of a file.
+    (frv-test--goto "│(setq more 3)" t)
+    (magit-section-update-highlight t)
+    (should-not (overlays-at (point)))
+    (should (overlays-at (oref (fate/review--file-section) start)))
+    ;; Over several lines, a region is the lines of the side point is on.
+    (frv-test--goto "│line 12" t)
+    (push-mark (point) t t)
+    (frv-test--goto "│(setq more 3)" t)
+    (activate-mark)
+    (should (equal (funcall region-extract-function nil)
+                   "line 12\n(setq value 2)\n(setq more 3)"))
+    (fate/review--highlight-region (region-beginning) (region-end)
+                                   (selected-window) nil)
+    (should (equal (mapcar (lambda (ov)
+                             (string-trim (buffer-substring-no-properties
+                                           (overlay-start ov) (overlay-end ov))))
+                           (reverse magit-section--region-overlays))
+                   '("line 12" "(setq value 2)" "(setq more 3)")))
+    (frv-test--goto "│(setq value 1)")
+    (should (equal (funcall region-extract-function nil)
+                   "line 12\n(setq value 1)"))
+    ;; Within a line it is the text it covers, as anywhere.
+    (push-mark (point) t t)
+    (forward-char 5)
+    (should (equal (funcall region-extract-function nil) "│(set"))
+    (fate/review--highlight-region (region-beginning) (region-end)
+                                   (selected-window) nil)
+    (should-not magit-section--region-overlays)))
+
+(ert-deftest frv-test-session-keys ()
+  "Files are a key apart, and a review starts where no pull-request is."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (should (eq (keymap-lookup fate-review-mode-map "M-n")
+                'fate/review-next-file))
+    ;; Lines are a key apart too, and point stays in its column.
+    (frv-test--goto "│line 12" t)
+    (let ((column (current-column)))
+      (execute-kbd-macro (kbd "n"))
+      (should (equal (cdr (fate/review--row (point))) '(new 13)))
+      (should (= (current-column) column))
+      (execute-kbd-macro (kbd "p p"))
+      (should (equal (cdr (fate/review--row (point))) '(new 11))))
+    ;; From file to file, not stopping at the thread in the first.
+    (goto-char (point-min))
+    (fate/review-next-file)
+    (should (looking-at "○ M f.el"))
+    (fate/review-next-file)
+    (should (looking-at "○ M g.txt"))
+    (should-error (fate/review-next-file) :type 'user-error)
+    ;; Back to the heading of the file point is in, then to the one before.
+    (frv-test--goto "│here" t)
+    (fate/review-previous-file)
+    (should (looking-at "○ M g.txt"))
+    (fate/review-previous-file)
+    (should (looking-at "○ M f.el"))
+    (should-error (fate/review-previous-file) :type 'user-error)
+    ;; With no pull-request at point, one is asked for.
+    (kill-buffer review)
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'forge-current-pullreq) #'ignore)
+                ((symbol-function 'forge-read-pullreq) (lambda (_) "P"))
+                ((symbol-function 'forge-get-pullreq)
+                 (lambda (id) (and (equal id "P") pullreq))))
+        (setq review (call-interactively #'fate/review))))
+    (should (string-match-p "#7 A change"
+                            (with-current-buffer review (buffer-string))))))
+
+(ert-deftest frv-test-upload-github ()
+  "On Github an image is attached, with the token kept off the command line."
+  (skip-unless frv-test--usable)
+  (let ((repo (forge-github-repository
+               :id "R" :owner "o" :name "n"
+               :apihost "api.github.com" :githost "github.com"))
+        (fate/review-github-image-repo nil)
+        sent stdin args)
+    (cl-letf (((symbol-function 'ghub--username) (lambda (&rest _) "me"))
+              ((symbol-function 'ghub--token) (lambda (&rest _) "sesame"))
+              ((symbol-function 'forge--rest)
+               (lambda (_obj method resource &rest _)
+                 (should (equal (list method resource)
+                                '("GET" "/repos/:owner/:repo")))
+                 '((id . 42))))
+              ((symbol-function 'call-process-region)
+               (lambda (_start _end program _delete _buffer _display &rest rest)
+                 (should (equal program "curl"))
+                 (setq stdin (buffer-string))
+                 (setq args rest)
+                 (let ((file (substring (cadr (member "--data-binary" rest)) 1)))
+                   (setq sent (with-temp-buffer
+                                (set-buffer-multibyte nil)
+                                (insert-file-contents-literally file)
+                                (buffer-string))))
+                 (erase-buffer)
+                 (insert "{\"url\":\"https://github.com/user-attachments/assets/1\"}")
+                 0)))
+      (should (equal (fate/review--upload repo "shot.png" "\211PNG\0\377")
+                     "![image](https://github.com/user-attachments/assets/1)")))
+    (should (equal sent "\211PNG\0\377"))
+    (should (equal stdin "header = \"Authorization: Bearer sesame\"\n"))
+    (should-not (seq-some (##string-match-p "sesame" %) args))
+    (should (equal (car (last args))
+                   "https://uploads.github.com/user-attachments/assets\
+?name=shot.png&content_type=image/png&repository_id=42"))
+    (should (member "Content-Type: application/octet-stream" args))))
+
+(ert-deftest frv-test-yank-image ()
+  "Yanking uploads an image, unless the clipboard holds text as well."
+  (skip-unless frv-test--usable)
+  (with-temp-buffer
+    (let (targets called)
+      (cl-letf (((symbol-function 'gui-get-selection)
+                 (lambda (&rest _) targets))
+                ((symbol-function 'yank-media)
+                 (lambda (&rest _) (setq called 'media)))
+                ((symbol-function 'yank)
+                 (lambda (&rest _) (setq called 'text))))
+        (pcase-dolist (`(,these ,expected)
+                       '(([TARGETS image/png] media)
+                         ([TARGETS text/html image/png] media)
+                         ;; A table cell of a spreadsheet comes with a picture.
+                         ([TARGETS UTF8_STRING image/png] text)
+                         ([TARGETS text/plain\;charset=utf-8 image/png] text)
+                         ([TARGETS UTF8_STRING STRING] text)
+                         (nil text)))
+          (setq targets these)
+          (fate/review-yank)
+          (should (eq called expected))))
+      (should (eq (keymap-lookup forge-post-mode-map "<remap> <yank>")
+                  'fate/review-yank)))))
+
+(ert-deftest frv-test-github-follows-head ()
+  "Github places threads in the pull-request as it is now, so that is shown."
+  (skip-unless frv-test--usable)
+  (let ((real (symbol-function 'fate/review--threads)))
+    (frv-test--with-review
+      (let ((base (oref pullreq base-rev))
+            (head (oref pullreq head-rev))
+            now)
+        (cl-letf (((symbol-function 'ghub-query)
+                   (lambda (&rest _)
+                     `(data
+                       (repository
+                        (pullRequest
+                         (baseRefOid . ,base) (headRefOid . ,now)
+                         (reviewThreads
+                          ((id . "T") (path . "f.el") (diffSide . "RIGHT")
+                           (line . 14) (originalLine . 13)
+                           (comments
+                            ((databaseId . 1) (author (login . "al"))
+                             (body . "hm")
+                             (createdAt . "2026-01-01T00:00:00Z")))))))))))
+          ;; Forge last pulled before the second commit was pushed.
+          (oset pullreq head-rev base)
+          (setq now head)
+          (should (equal (plist-get (car (funcall real repo pullreq)) :line)
+                         14))
+          (should (equal (oref pullreq head-rev) head))
+          ;; What was never fetched cannot be shown.
+          (setq now (make-string 40 ?d))
+          (should (string-match-p
+                   "#7 is at dddddddd"
+                   (ert-with-message-capture said
+                     (funcall real repo pullreq)
+                     said)))
+          (should (equal (oref pullreq head-rev) head)))))))
+
+(ert-deftest frv-test-gitlab-revs ()
+  "Forge stores no commits for a merge-request, so Gitlab is asked for them."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (kill-buffer review)
+    (let ((base (oref pullreq base-rev))
+          (head (oref pullreq head-rev)))
+      (setq repo (forge-gitlab-repository
+                  :id "R" :owner "o" :name "n"
+                  :apihost "gitlab.com/api/v4" :githost "gitlab.com"))
+      (oset pullreq base-rev nil)
+      (oset pullreq head-rev nil)
+      (cl-letf (((symbol-function 'forge--rest)
+                 (lambda (_obj method resource &rest _)
+                   (push (list method resource) frv-test--requests)
+                   `((diff_refs (start_sha . ,base) (head_sha . ,head))))))
+        (setq review (fate/review pullreq)))
+      (should (equal frv-test--requests
+                     '(("GET" "/projects/:project/merge_requests/:number"))))
+      (should (equal (oref pullreq head-rev) head))
+      (should (string-match-p "(setq more 3)"
+                              (with-current-buffer review (buffer-string))))
+      ;; A commit that was never fetched is named instead of given to git.
+      (oset pullreq head-rev (make-string 40 ?d))
+      (should (string-match-p
+               "dddddddd"
+               (cadr (should-error (fate/review pullreq) :type 'user-error)))))))
+
+(ert-deftest frv-test-session-gitlab ()
+  "On Gitlab a review is draft notes that are published together."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (kill-buffer review)
+    (setq repo (forge-gitlab-repository
+                :id "R" :owner "o" :name "n"
+                :apihost "gitlab.com/api/v4" :githost "gitlab.com"))
+    (setq review (fate/review pullreq))
+    (set-buffer review)
+    (frv-test--goto "│(setq value 1)")
+    (forward-char 2)
+    (fate/review-comment)
+    (frv-test--write "old remark")
+    (set-buffer review)
+    (frv-test--goto "│line 12" t)
+    (push-mark (point) t t)
+    (frv-test--goto "│(setq more 3)" t)
+    (activate-mark)
+    (fate/review-comment)
+    (frv-test--write "range remark")
+    (set-buffer review)
+    (goto-char (point-min))
+    (fate/review-next-thread)
+    (while (plist-get (fate/review--thread-at-point) :draft)
+      (fate/review-next-thread))
+    (fate/review-comment)
+    (frv-test--write "a reply")
+    (set-buffer review)
+    (should-not frv-test--requests)
+    (fate/review-submit)
+    (cl-letf (((symbol-function 'read-multiple-choice)
+               (lambda (_prompt choices &rest _)
+                 ;; There is no "request changes" on Gitlab.
+                 (should (equal (mapcar #'car choices) '(?c ?a)))
+                 (assq ?a choices))))
+      (frv-test--write "all in all"))
+    (set-buffer review)
+    (should-not (plist-get fate-review--store :drafts))
+    (let* ((requests (reverse frv-test--requests))
+           (notes "/projects/:project/merge_requests/:number/draft_notes")
+           (base (oref pullreq base-rev))
+           (head (oref pullreq head-rev))
+           (code (lambda (old new) (format "%s_%d_%d" (sha1 "f.el") old new))))
+      (should (equal (mapcar (##take 2 %) requests)
+                     `(("POST" ,notes) ("POST" ,notes) ("POST" ,notes)
+                       ("POST" ,notes)
+                       ("POST" ,(concat notes "/bulk_publish"))
+                       ("POST" "/projects/:project/merge_requests/:number/approve"))))
+      (should (equal (nth 2 (nth 0 requests))
+                     `((note . "old remark")
+                       (position (position_type . "text")
+                                 (base_sha . ,base) (start_sha . ,base)
+                                 (head_sha . ,head)
+                                 (new_path . "f.el") (old_path . "f.el")
+                                 (old_line . 13)))))
+      (should (equal (nth 2 (nth 1 requests))
+                     `((note . "range remark")
+                       (position
+                        (position_type . "text")
+                        (base_sha . ,base) (start_sha . ,base)
+                        (head_sha . ,head)
+                        (new_path . "f.el") (old_path . "f.el")
+                        (new_line . 14)
+                        (line_range
+                         (start (line_code . ,(funcall code 12 12))
+                                (type . "old")
+                                (old_line . 12) (new_line . 12))
+                         (end (line_code . ,(funcall code 14 14))
+                              (type . "new")
+                              (new_line . 14)))))))
+      (should (equal (nth 2 (nth 2 requests))
+                     '((note . "a reply") (in_reply_to_discussion_id . 11))))
+      (should (equal (nth 2 (nth 3 requests)) '((note . "all in all")))))))
+
+(ert-deftest frv-test-session-resize ()
+  "The diffs are rendered again for a window that changed its width."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (set-frame-width nil 200)
+    (delete-other-windows)
+    (switch-to-buffer review)
+    (fate/review-refresh)
+    (let ((wide fate-review--width)
+          (timers (copy-sequence timer-idle-list)))
+      (frv-test--goto "│(setq more 3)" t)
+      (should (> (current-column) 90))
+      (fate/review--fit (selected-window))
+      (should (equal timer-idle-list timers)) ;nothing to do
+      (split-window-right)
+      (fate/review--fit (selected-window))
+      (let ((timer (car (seq-difference timer-idle-list timers))))
+        (should timer)
+        (cancel-timer timer)
+        (apply (timer--function timer) (timer--args timer)))
+      (should (< fate-review--width (/ wide 2)))
+      (should (= fate-review--width (1- (window-body-width))))
+      ;; Point is on the same line, and that fits into the window now.
+      (should (equal (cdr (fate/review--row (point))) '(new 14)))
+      (end-of-line)
+      (should (< (current-column) (window-body-width))))))
+
+(ert-deftest frv-test-session-files ()
+  "Viewed marks, resolving, visiting and moving between threads."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    ;; Viewed: folded, counted, remembered, and moved on to the next file.
+    (frv-test--goto "│(setq value 2)" t)
+    (fate/review-toggle-viewed)
+    (should (looking-at "○ M g.txt"))
+    (should (string-match-p "viewed 1 of 2" (buffer-string)))
+    (let ((section (fate/review--section 'fate-review-file-section "f.el")))
+      (should (oref section hidden))
+      (should (string-prefix-p "✓ M f.el"
+                               (buffer-substring (oref section start)
+                                                 (oref section content)))))
+    (kill-buffer review)
+    (setq review (fate/review pullreq))
+    (set-buffer review)
+    (should (oref (fate/review--section 'fate-review-file-section "f.el")
+                  hidden))
+    (goto-char (oref (fate/review--section 'fate-review-file-section "f.el")
+                     start))
+    (fate/review-toggle-viewed)
+    (should (string-match-p "viewed 0 of 2" (buffer-string)))
+    (should-not (oref (fate/review--section 'fate-review-file-section "f.el")
+                      hidden))
+    ;; Resolving does not fetch anything, and folds the thread.
+    (goto-char (point-min))
+    (fate/review-next-thread)
+    (cl-letf (((symbol-function 'fate/review--threads)
+               (lambda (&rest _) (error "Fetched the threads again"))))
+      (fate/review-toggle-resolved)
+      (should (equal (car frv-test--requests) '(resolve "T1" t)))
+      (should (plist-get (fate/review--thread-at-point) :resolved))
+      (should (looking-at "✓ Resolved"))
+      (should-error (fate/review-next-thread) :type 'user-error)
+      (fate/review-toggle-resolved)
+      (should (equal (car frv-test--requests) '(resolve "T1" nil)))
+      (should (looking-at "● Thread")))
+    ;; The new side is the real file, since this worktree has the head
+    ;; checked out; the old side is a blob of the merge base.
+    (frv-test--goto "│(setq more 3)" t)
+    (fate/review-visit)
+    (should (equal buffer-file-name (expand-file-name "f.el" dir)))
+    (should (= (line-number-at-pos) 14))
+    (should (eq (window-buffer) (current-buffer)))
+    (should (one-window-p))
+    (set-buffer review)
+    (frv-test--goto "│(setq value 1)")
+    (forward-char 2)
+    (fate/review-visit)
+    (should-not buffer-file-name)
+    (should (equal (buffer-substring (pos-bol) (pos-eol)) "(setq value 1)"))
+    (should (= (line-number-at-pos) 13))))
+
+;;; test-fate-review.el ends here
