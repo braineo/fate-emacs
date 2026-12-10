@@ -30,8 +30,9 @@
 ;;
 ;; Drafts and viewed marks are kept in the repository's git directory.
 ;; Comments are written in `forge-post-mode' buffers, so user and topic
-;; completion work as in any other post; `fate/review-image-setup' makes
-;; `yank-media' upload clipboard images there.
+;; completion work as in any other post; with `fate/review-image-setup'
+;; in `forge-post-mode-hook', C-y there uploads an image that is on the
+;; clipboard and inserts a link to it.
 
 ;;; Code:
 
@@ -39,9 +40,11 @@
 (require 'ansi-color)
 
 (defcustom fate/review-github-image-repo nil
-  "\"OWNER/NAME\" of the repository pasted images are committed to.
-They go to the directory review-images on its default branch.
-GitHub has no API for uploading comment attachments."
+  "\"OWNER/NAME\" of a repository to commit pasted images to, or nil.
+If nil, which is the default, an image is attached the way Github's
+own page and command line do it.  Set this if Github refuses that,
+which it does on Github Enterprise Server and for some kinds of token;
+images then go to the directory review-images on its default branch."
   :type '(choice (const nil) string)
   :group 'forge)
 
@@ -532,40 +535,71 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
 (cl-defgeneric fate/review--upload (repo name data)
   "Upload image DATA as NAME and return the markdown that shows it.")
 
-(cl-defmethod fate/review--upload ((repo forge-github-repository) name data)
-  (unless fate/review-github-image-repo
-    (user-error "Set `fate/review-github-image-repo' to paste images on Github"))
-  (let-alist (forge--rest repo "PUT"
-               (format "/repos/%s/contents/review-images/%s"
-                       fate/review-github-image-repo name)
-               `((message . ,(concat "Add " name))
-                 (content . ,(base64-encode-string data t))))
-    (format "![image](%s?raw=true)" .content.html_url)))
-
-(cl-defmethod fate/review--upload ((repo forge-gitlab-repository) name data)
-  (let* ((host (oref repo apihost))
-         (token (ghub--token host (ghub--username host 'gitlab)
-                             'forge nil 'gitlab))
-         (file (expand-file-name name (make-temp-file "fate-review" t))))
+(defun fate/review--curl (name data header url &rest args)
+  "Send DATA to URL as a file called NAME and return the answer, an alist.
+HEADER is the one with the token.  ARGS are more arguments for curl,
+in which %s stands for the file."
+  (let ((file (expand-file-name name (make-temp-file "fate-review" t))))
     (unwind-protect
         (with-temp-buffer
           (let ((coding-system-for-write 'binary))
             (write-region data nil file nil 'silent))
           ;; The token goes through stdin to keep it out of the process list.
-          (insert (format "header = \"PRIVATE-TOKEN: %s\"\n" token))
-          (unless (zerop (call-process-region
-                          nil nil "curl" t t nil "-sSf" "-K" "-"
-                          "-F" (concat "file=@" file)
-                          (format "%s://%s%s"
-                                  (if (member host ghub-insecure-hosts)
-                                      "http" "https")
-                                  host
-                                  (forge--format-resource
-                                   repo "/projects/:project/uploads"))))
+          (insert (format "header = \"%s\"\n" header))
+          (unless (zerop (apply #'call-process-region
+                                nil nil "curl" t t nil "-sSf" "-K" "-"
+                                `(,@(mapcar (##format % file) args) ,url)))
             (error "Image upload failed: %s" (string-trim (buffer-string))))
           (goto-char (point-min))
-          (alist-get 'markdown (json-parse-buffer :object-type 'alist)))
+          (json-parse-buffer :object-type 'alist))
       (delete-directory (file-name-directory file) t))))
+
+(cl-defmethod fate/review--upload ((repo forge-github-repository) name data)
+  (if fate/review-github-image-repo
+      (let-alist (forge--rest repo "PUT"
+                   (format "/repos/%s/contents/review-images/%s"
+                           fate/review-github-image-repo name)
+                   `((message . ,(concat "Add " name))
+                     (content . ,(base64-encode-string data t))))
+        (format "![image](%s?raw=true)" .content.html_url))
+    ;; What `gh pr comment --attach' does; there is no documented API.
+    ;; Only who may see the repository can see the image.
+    (let* ((host (oref repo apihost))
+           (type (file-name-extension name)))
+      (let-alist (fate/review--curl
+                  name data
+                  (concat "Authorization: Bearer "
+                          (ghub--token host (ghub--username host) 'forge))
+                  (format "https://uploads.%s/user-attachments/assets?%s"
+                          (oref repo githost)
+                          (url-build-query-string
+                           `((name ,name)
+                             (content_type ,(if (equal type "svg")
+                                                "image/svg+xml"
+                                              (concat "image/" type)))
+                             (repository_id
+                              ,(alist-get 'id (forge--rest
+                                               repo "GET"
+                                               "/repos/:owner/:repo"))))))
+                  "--data-binary" "@%s"
+                  "-H" "Content-Type: application/octet-stream"
+                  "-H" "Accept: application/vnd.github+json")
+        (format "![image](%s)" .url)))))
+
+(cl-defmethod fate/review--upload ((repo forge-gitlab-repository) name data)
+  (let ((host (oref repo apihost)))
+    (alist-get 'markdown
+               (fate/review--curl
+                name data
+                (concat "PRIVATE-TOKEN: "
+                        (ghub--token host (ghub--username host 'gitlab)
+                                     'forge nil 'gitlab))
+                (format "%s://%s%s"
+                        (if (member host ghub-insecure-hosts) "http" "https")
+                        host
+                        (forge--format-resource repo
+                                                "/projects/:project/uploads"))
+                "-F" "file=@%s"))))
 
 ;;; Local state
 
@@ -1635,9 +1669,26 @@ you come back to it; beside a file its two columns would not fit."
                    (cadr (split-string (symbol-name type) "[/+]")))
            data)))
 
+(defun fate/review-yank (&optional arg)
+  "Yank as usual, but upload an image and insert a link to it.
+That is done if the clipboard holds an image and no text.  ARG is as
+for `yank'."
+  (interactive "*P")
+  (let ((types (mapcar #'symbol-name
+                       (append (gui-get-selection 'CLIPBOARD 'TARGETS) nil))))
+    ;; Plain `yank' would insert the bytes of the image, or nothing.
+    (if (and (seq-some (##string-prefix-p "image/" %) types)
+             (not (seq-some (##string-match-p
+                             "\\`\\(?:UTF8_STRING\\|STRING\\|text/plain\\)" %)
+                            types)))
+        (yank-media)
+      (yank arg))))
+
+(keymap-set forge-post-mode-map "<remap> <yank>" #'fate/review-yank)
+
 ;;;###autoload
 (defun fate/review-image-setup ()
-  "Make `yank-media' upload clipboard images and insert a link to them."
+  "Make yanking upload clipboard images and insert a link to them."
   (yank-media-handler "image/.*" #'fate/review--yank-image))
 
 (provide 'fate-review)

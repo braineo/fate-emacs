@@ -711,6 +711,69 @@ line 12
     (should (string-match-p "#7 A change"
                             (with-current-buffer review (buffer-string))))))
 
+(ert-deftest frv-test-upload-github ()
+  "On Github an image is attached, with the token kept off the command line."
+  (skip-unless frv-test--usable)
+  (let ((repo (forge-github-repository
+               :id "R" :owner "o" :name "n"
+               :apihost "api.github.com" :githost "github.com"))
+        (fate/review-github-image-repo nil)
+        sent stdin args)
+    (cl-letf (((symbol-function 'ghub--username) (lambda (&rest _) "me"))
+              ((symbol-function 'ghub--token) (lambda (&rest _) "sesame"))
+              ((symbol-function 'forge--rest)
+               (lambda (_obj method resource &rest _)
+                 (should (equal (list method resource)
+                                '("GET" "/repos/:owner/:repo")))
+                 '((id . 42))))
+              ((symbol-function 'call-process-region)
+               (lambda (_start _end program _delete _buffer _display &rest rest)
+                 (should (equal program "curl"))
+                 (setq stdin (buffer-string))
+                 (setq args rest)
+                 (let ((file (substring (cadr (member "--data-binary" rest)) 1)))
+                   (setq sent (with-temp-buffer
+                                (set-buffer-multibyte nil)
+                                (insert-file-contents-literally file)
+                                (buffer-string))))
+                 (erase-buffer)
+                 (insert "{\"url\":\"https://github.com/user-attachments/assets/1\"}")
+                 0)))
+      (should (equal (fate/review--upload repo "shot.png" "\211PNG\0\377")
+                     "![image](https://github.com/user-attachments/assets/1)")))
+    (should (equal sent "\211PNG\0\377"))
+    (should (equal stdin "header = \"Authorization: Bearer sesame\"\n"))
+    (should-not (seq-some (##string-match-p "sesame" %) args))
+    (should (equal (car (last args))
+                   "https://uploads.github.com/user-attachments/assets\
+?name=shot.png&content_type=image/png&repository_id=42"))
+    (should (member "Content-Type: application/octet-stream" args))))
+
+(ert-deftest frv-test-yank-image ()
+  "Yanking uploads an image, unless the clipboard holds text as well."
+  (skip-unless frv-test--usable)
+  (with-temp-buffer
+    (let (targets called)
+      (cl-letf (((symbol-function 'gui-get-selection)
+                 (lambda (&rest _) targets))
+                ((symbol-function 'yank-media)
+                 (lambda (&rest _) (setq called 'media)))
+                ((symbol-function 'yank)
+                 (lambda (&rest _) (setq called 'text))))
+        (pcase-dolist (`(,these ,expected)
+                       '(([TARGETS image/png] media)
+                         ([TARGETS text/html image/png] media)
+                         ;; A table cell of a spreadsheet comes with a picture.
+                         ([TARGETS UTF8_STRING image/png] text)
+                         ([TARGETS text/plain\;charset=utf-8 image/png] text)
+                         ([TARGETS UTF8_STRING STRING] text)
+                         (nil text)))
+          (setq targets these)
+          (fate/review-yank)
+          (should (eq called expected))))
+      (should (eq (keymap-lookup forge-post-mode-map "<remap> <yank>")
+                  'fate/review-yank)))))
+
 (ert-deftest frv-test-gitlab-revs ()
   "Forge stores no commits for a merge-request, so Gitlab is asked for them."
   (skip-unless frv-test--usable)
