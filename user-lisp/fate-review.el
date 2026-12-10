@@ -364,9 +364,11 @@ bold cyan => dim syntax"
       ,@(fate/review--gitlab-line line))))
 
 (defun fate/review--gitlab-position (pullreq draft)
-  (let ((path  (plist-get draft :path))
-        (start (plist-get draft :start))
-        (end   (plist-get draft :end)))
+  (let* ((path  (plist-get draft :path))
+         (end   (plist-get draft :end))
+         ;; A single line is a range too, as on Gitlab's own page: a
+         ;; draft note without one is an internal server error (19.5).
+         (start (or (plist-get draft :start) end)))
     (with-slots (base-rev head-rev) pullreq
       `((position_type . "text")
         (base_sha  . ,(magit-git-string "merge-base" base-rev head-rev))
@@ -375,10 +377,9 @@ bold cyan => dim syntax"
         (new_path  . ,path)
         (old_path  . ,(plist-get draft :old-path))
         ,@(fate/review--gitlab-line end)
-        ,@(and start
-               `((line_range
-                  (start . ,(fate/review--gitlab-range start path))
-                  (end   . ,(fate/review--gitlab-range end path)))))))))
+        (line_range
+         (start . ,(fate/review--gitlab-range start path))
+         (end   . ,(fate/review--gitlab-range end path)))))))
 
 (cl-defgeneric fate/review--post (repo pullreq draft)
   "Post DRAFT right away, as a new thread or as a reply to one.")

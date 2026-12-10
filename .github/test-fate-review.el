@@ -1091,7 +1091,14 @@ pull-request as it is now, so that is what is shown once they are here."
                                  (base_sha . ,base) (start_sha . ,base)
                                  (head_sha . ,head)
                                  (new_path . "f.el") (old_path . "f.el")
-                                 (old_line . 13)))))
+                                 (old_line . 13)
+                                 ;; A draft note without a range is an
+                                 ;; internal server error.
+                                 (line_range
+                                  (start (line_code . ,(funcall code 13 13))
+                                         (type . "old") (old_line . 13))
+                                  (end (line_code . ,(funcall code 13 13))
+                                       (type . "old") (old_line . 13)))))))
       (should (equal (nth 2 (nth 1 requests))
                      `((note . "range remark")
                        (position
