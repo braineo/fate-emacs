@@ -166,6 +166,19 @@ line's own number unless it is a context line; Gitlab needs both."
     (oset pullreq base-rev .diff_refs.start_sha)
     (oset pullreq head-rev .diff_refs.head_sha)))
 
+(defun fate/review--follow (pullreq base head)
+  "Review PULLREQ from BASE to HEAD, the commits the forge says it is about.
+Forge knows what they were when it last pulled, but the forge
+places the threads by the lines of what they are now."
+  (with-slots (base-rev head-rev slug) pullreq
+    (cond ((and (equal base base-rev) (equal head head-rev)))
+          ((seq-every-p #'magit-commit-p (list base head))
+           (setf base-rev base)
+           (setf head-rev head))
+          ((message "%s is at %s by now, which is not in this clone; \
+fetch (f a) and refresh"
+                    slug (substring head 0 8))))))
+
 (defun fate/review--range (pullreq)
   "Return the range of commits PULLREQ is about, if they are here."
   (unless (oref pullreq head-rev)
@@ -474,6 +487,7 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
                    [(owner $owner String!) (name $name String!)]
                    (pullRequest
                     [(number $number Int!)]
+                    baseRefOid headRefOid
                     (reviewThreads
                      [(:edges t)]
                      id isResolved path diffSide line originalLine startLine
@@ -484,6 +498,9 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
                   (name . ,(oref repo name))
                   (number . ,(oref pullreq number)))
                 :synchronous t :auth 'forge :host (oref repo apihost)))
+     (fate/review--follow pullreq
+                          .repository.pullRequest.baseRefOid
+                          .repository.pullRequest.headRefOid)
      .repository.pullRequest.reviewThreads)))
 
 (cl-defmethod fate/review--threads ((_ forge-gitlab-repository) pullreq)

@@ -5,6 +5,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'ert-x)
 (require 'package)
 (package-initialize)
 (add-to-list 'load-path (expand-file-name "../user-lisp" (file-name-directory
@@ -773,6 +774,42 @@ line 12
           (should (eq called expected))))
       (should (eq (keymap-lookup forge-post-mode-map "<remap> <yank>")
                   'fate/review-yank)))))
+
+(ert-deftest frv-test-github-follows-head ()
+  "Github places threads in the pull-request as it is now, so that is shown."
+  (skip-unless frv-test--usable)
+  (let ((real (symbol-function 'fate/review--threads)))
+    (frv-test--with-review
+      (let ((base (oref pullreq base-rev))
+            (head (oref pullreq head-rev))
+            now)
+        (cl-letf (((symbol-function 'ghub-query)
+                   (lambda (&rest _)
+                     `(data
+                       (repository
+                        (pullRequest
+                         (baseRefOid . ,base) (headRefOid . ,now)
+                         (reviewThreads
+                          ((id . "T") (path . "f.el") (diffSide . "RIGHT")
+                           (line . 14) (originalLine . 13)
+                           (comments
+                            ((databaseId . 1) (author (login . "al"))
+                             (body . "hm")
+                             (createdAt . "2026-01-01T00:00:00Z")))))))))))
+          ;; Forge last pulled before the second commit was pushed.
+          (oset pullreq head-rev base)
+          (setq now head)
+          (should (equal (plist-get (car (funcall real repo pullreq)) :line)
+                         14))
+          (should (equal (oref pullreq head-rev) head))
+          ;; What was never fetched cannot be shown.
+          (setq now (make-string 40 ?d))
+          (should (string-match-p
+                   "#7 is at dddddddd"
+                   (ert-with-message-capture said
+                     (funcall real repo pullreq)
+                     said)))
+          (should (equal (oref pullreq head-rev) head)))))))
 
 (ert-deftest frv-test-gitlab-revs ()
   "Forge stores no commits for a merge-request, so Gitlab is asked for them."
