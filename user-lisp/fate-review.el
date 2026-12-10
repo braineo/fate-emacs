@@ -78,6 +78,8 @@ file whose diff is turned off with -diff, the older way to say it."
 
 (defvar-local fate-review--threads nil
   "The review threads as last fetched.")
+(defvar-local fate-review--status nil
+  "Plist of how the pull-request stands: :ci, :approved and :changes.")
 (defvar-local fate-review--fetch t
   "Non-nil if the threads are to be fetched: t, or the fetch under way.")
 (defvar-local fate-review--files nil "The files of the diff, as plists.")
@@ -550,6 +552,70 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
                                        notes)))))))
         discussions)))))
 
+(cl-defgeneric fate/review--status (_repo _pullreq _then)
+  "Find out how PULLREQ stands and call THEN with that, as a plist.
+Do not wait for it.  :ci is `success', `failed', `running' or nil,
+:approved and :changes are the names of who approved it and of who
+wants it changed."
+  nil)
+
+(cl-defmethod fate/review--status ((repo forge-github-repository) pullreq then)
+  (ghub-query
+    '(query
+      (repository
+       [(owner $owner String!) (name $name String!)]
+       (pullRequest
+        [(number $number Int!)]
+        (commits [(last 1)]
+                 (nodes (commit (statusCheckRollup state))))
+        (latestOpinionatedReviews [(first 20)]
+                                  (nodes state (author login))))))
+    `((owner . ,(oref repo owner))
+      (name . ,(oref repo name))
+      (number . ,(oref pullreq number)))
+    :auth 'forge :host (oref repo apihost)
+    :errorback #'ignore
+    :callback
+    (lambda (data)
+      (let-alist (cdr data)
+        (let ((by (lambda (state)
+                    (mapcan (lambda (review)
+                              (let-alist review
+                                (and (equal .state state)
+                                     (list (or .author.login "(ghost)")))))
+                            .repository.pullRequest.latestOpinionatedReviews.nodes))))
+          (funcall
+           then
+           (list :ci (pcase (let-alist
+                                (car .repository.pullRequest.commits.nodes)
+                              .commit.statusCheckRollup.state)
+                       ("SUCCESS" 'success)
+                       ((or "FAILURE" "ERROR") 'failed)
+                       ((pred stringp) 'running))
+                 :approved (funcall by "APPROVED")
+                 :changes (funcall by "CHANGES_REQUESTED"))))))))
+
+(cl-defmethod fate/review--status ((_ forge-gitlab-repository) pullreq then)
+  (forge--rest pullreq "GET" "/projects/:project/merge_requests/:number" nil
+    :errorback #'ignore
+    :callback
+    (lambda (mr &rest _)
+      (let ((ci (pcase (let-alist mr .head_pipeline.status)
+                  ("success" 'success)
+                  ((or "failed" "canceled") 'failed)
+                  ((or 'nil "skipped") nil)
+                  (_ 'running))))
+        (forge--rest pullreq "GET"
+          "/projects/:project/merge_requests/:number/approvals" nil
+          :errorback (lambda (&rest _) (funcall then (list :ci ci)))
+          :callback
+          (lambda (approvals &rest _)
+            (funcall then
+                     (list :ci ci
+                           :approved
+                           (mapcar (##let-alist % .user.username)
+                                   (alist-get 'approved_by approvals))))))))))
+
 (cl-defgeneric fate/review--resolve (repo pullreq thread resolved)
   "Mark THREAD as RESOLVED or, if that is nil, as unresolved.")
 
@@ -743,6 +809,7 @@ in which %s stands for the file."
   :interactive nil
   (setq truncate-lines t)
   (setq-local display-line-numbers nil)
+  (setq header-line-format '(:eval (fate/review--header-line)))
   (add-hook 'magit-section-set-visibility-hook #'fate/review--visibility -90 t)
   (add-hook 'magit-refresh-buffer-hook
             (lambda () (fate/review--goto fate-review--where)) nil t)
@@ -1057,12 +1124,18 @@ Do not insert its diff yet if HIDE is non-nil."
           (and (fate-review-thread-section-p section)
                (plist-get (oref section value) :id))
           (get-text-property (pos-bol) 'fate-review-row)
-          (current-column))))
+          (current-column)
+          ;; How far down the window it is, to redraw it right there.
+          (and-let* ((window (get-buffer-window))
+                     (_(pos-visible-in-window-p (point) window)))
+            (with-selected-window window
+              (count-screen-lines (window-start) (pos-bol)))))))
 
 (defun fate/review--goto (where)
-  "Move point back to WHERE it was: the same thread, or line of the diff.
-Magit only gets as far as the section, which here is a whole file."
-  (pcase-let* ((`(,path ,id ,row ,column) where)
+  "Move point back to WHERE it was: the same thread, or line of the diff,
+and as far down the window.  Magit only gets as far as the section,
+which here is a whole file."
+  (pcase-let* ((`(,path ,id ,row ,column ,down) where)
                (file (and path (fate/review--section 'fate-review-file-section
                                                      path))))
     (cond
@@ -1080,7 +1153,14 @@ Magit only gets as far as the section, which here is a whole file."
            (progn (goto-char (prop-match-beginning match))
                   (move-to-column column))
          (goto-char (oref file start))))
-      (file (goto-char (oref file start))))))
+      (file (goto-char (oref file start))))
+    ;; What was being read stays where it was on the screen, however
+    ;; much has come or gone above it.
+    (when-let* ((down)
+                (window (get-buffer-window)))
+      (set-window-point window (point))
+      (with-selected-window window
+        (recenter down)))))
 
 (defun fate/review--render-pending (buffer)
   "Show the diff of one more file in BUFFER, and then of the next.
@@ -1104,6 +1184,57 @@ Rendering everything at once makes opening a big pull-request slow."
           (when fate-review--pending
             (run-with-timer 0.02 nil
                             #'fate/review--render-pending buffer)))))))
+
+(defun fate/review--header-line (&optional pos)
+  "Return the header line: the file at the top of the window, or at POS,
+and how the review stands.  It stays in sight while the buffer scrolls."
+  (let* ((section (fate/review--file-section (or pos (window-start))))
+         (path (and section (oref section value)))
+         (files fate-review--files)
+         (open (seq-count (##not (plist-get % :resolved)) fate-review--threads))
+         (drafts (length (plist-get fate-review--store :drafts)))
+         (keys (substitute-command-keys
+                "\\<fate-review-mode-map>\\[fate/review-menu] keys"))
+         (parts
+          (list
+           (if path
+               (concat (propertize path 'face 'magit-diff-file-heading)
+                       (propertize
+                        (format "  %d/%d"
+                                (1+ (or (seq-position
+                                         files path
+                                         (##equal (plist-get %1 :path) %2))
+                                        0))
+                                (length files))
+                        'face 'shadow))
+             (with-slots (slug title) forge-buffer-topic
+               (concat (propertize slug 'face 'magit-dimmed) " " title)))
+           (format "viewed %d/%d"
+                   (seq-count #'fate/review--viewed-p files) (length files))
+           (cond (fate-review--fetch
+                  (propertize "fetching threads…" 'face 'shadow))
+                 ((> open 0)
+                  (propertize (format "%d open thread%s" open
+                                      (if (= open 1) "" "s"))
+                              'face 'warning))
+                 ((propertize "no open threads" 'face 'shadow)))
+           (and (> drafts 0)
+                (propertize (format "✎ %d to submit" drafts) 'face 'warning))
+           (pcase (plist-get fate-review--status :ci)
+             ('success (propertize "✓ CI" 'face 'success))
+             ('failed (propertize "✗ CI" 'face 'error))
+             ('running (propertize "● CI" 'face 'warning)))
+           (and-let* ((names (plist-get fate-review--status :approved)))
+             (propertize (concat "✓ " (string-join names ", "))
+                         'face 'success))
+           (and-let* ((names (plist-get fate-review--status :changes)))
+             (propertize (concat "✗ " (string-join names ", "))
+                         'face 'error)))))
+    (concat (propertize " " 'display '(space :align-to 0))
+            (string-join (delq nil parts) (propertize " · " 'face 'shadow))
+            (propertize " " 'display
+                        `(space :align-to (- right ,(1+ (string-width keys)))))
+            keys)))
 
 (defun fate/review--fetch-threads (repo pullreq)
   "Fetch the review threads of PULLREQ and show them once they are here.
@@ -1157,19 +1288,22 @@ Until then the diff can be read, which is all some reviews need."
       (setq fate-review--width width)
       (clrhash fate-review--rendered))
     (when (eq fate-review--fetch t)
+      (let ((buffer (current-buffer)))
+        ;; If this fails so does fetching the threads, which says so.
+        (ignore-errors
+          (fate/review--status
+           repo pullreq
+           (lambda (status)
+             (when (buffer-live-p buffer)
+               (with-current-buffer buffer
+                 (setq fate-review--status status)
+                 (force-mode-line-update)))))))
       (fate/review--fetch-threads repo pullreq))
     (setq fate-review--files (fate/review--diff pullreq))
     (setq fate-review--store (fate/review--read-store))
     (setq fate-review--pending nil)
     (let* ((items (fate/review--items))
            (other (seq-remove #'fate/review--item-file items)))
-      (magit-set-header-line-format
-       (substitute-command-keys
-        "\\<fate-review-mode-map>\\[fate/review-comment] comment  \
-\\[fate/review-submit] submit review  \\[fate/review-toggle-viewed] viewed  \
-\\[fate/review-toggle-resolved] resolve  \\[fate/review-visit] visit  \
-\\[fate/review-next-file] next file  \\[fate/review-next-thread] next thread  \
-\\[fate/review-menu] more"))
       (magit-insert-section (fate-review-root)
         (fate/review--insert-header)
         (dolist (file fate-review--files)

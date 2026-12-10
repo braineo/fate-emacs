@@ -472,6 +472,7 @@ a forge: requests end up in `frv-test--requests'."
                       (lambda (_obj method resource &optional params &rest _)
                         (push (list method resource params) frv-test--requests)
                         nil))
+                     ((symbol-function 'fate/review--status) #'ignore)
                      ((symbol-function 'fate/review--threads)
                       (lambda (_repo _pullreq then _fail)
                         (funcall then (copy-tree threads))))
@@ -865,6 +866,58 @@ pull-request as it is now, so that is what is shown once they are here."
           (should-not (string-match-p "fetching threads" (buffer-string)))
           (should (string-match-p "● Thread · al · 1 comment"
                                   (buffer-string))))))))
+
+(ert-deftest frv-test-header-line ()
+  "The header line names the file in view and says how the review stands."
+  (skip-unless frv-test--usable)
+  (let ((github (cl-find-method 'fate/review--status nil
+                                '(forge-github-repository t t)))
+        (real (symbol-function 'fate/review--status)))
+    (should github)
+    (frv-test--with-review
+      (should (string-match-p
+               "\\` #7 A change · viewed 0/2 · 1 open thread +\\? keys\\'"
+               (fate/review--header-line (point-min))))
+      (setq fate-review--status '(:ci failed :approved ("bo" "cy")))
+      (should (string-match-p
+               "\\` g.txt  2/2 · viewed 0/2 · 1 open thread · ✗ CI · ✓ bo, cy "
+               (fate/review--header-line
+                (oref (fate/review--section 'fate-review-file-section "g.txt")
+                      start))))
+      (should (eq (get-text-property
+                   (string-match "✗ CI" (fate/review--header-line (point-min)))
+                   'face (fate/review--header-line (point-min)))
+                  'error))
+      ;; Asked of the forge without waiting, each in its own words.
+      (let (asked said)
+        (cl-letf (((symbol-function 'ghub-query)
+                   (lambda (_query _variables &rest args) (setq asked args)))
+                  ((symbol-function 'forge--rest)
+                   (lambda (_obj _method resource _params &rest args)
+                     (funcall
+                      (plist-get args :callback)
+                      (if (string-suffix-p "approvals" resource)
+                          '((approved_by ((user (username . "dee")))))
+                        '((head_pipeline (status . "running"))))))))
+          (funcall real repo pullreq (lambda (status) (setq said status)))
+          (should-not said)
+          (funcall (plist-get asked :callback)
+                   '(data
+                     (repository
+                      (pullRequest
+                       (commits (nodes ((commit (statusCheckRollup
+                                                 (state . "SUCCESS"))))))
+                       (latestOpinionatedReviews
+                        (nodes ((state . "APPROVED") (author (login . "bo")))
+                               ((state . "CHANGES_REQUESTED")
+                                (author (login . "cy")))))))))
+          (should (equal said '(:ci success :approved ("bo") :changes ("cy"))))
+          (funcall real
+                   (forge-gitlab-repository
+                    :id "R" :owner "o" :name "n"
+                    :apihost "gitlab.com/api/v4" :githost "gitlab.com")
+                   pullreq (lambda (status) (setq said status)))
+          (should (equal said '(:ci running :approved ("dee")))))))))
 
 (ert-deftest frv-test-gitlab-revs ()
   "Forge stores no commits for a merge-request, so Gitlab is asked for them."
