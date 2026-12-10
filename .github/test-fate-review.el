@@ -113,7 +113,7 @@ Binary files /dev/null and b/pic.png differ
       (should (string-match-p "(binary file)" text))
       ;; Each thread follows the row that shows its line.
       (should (string-match-p
-               "2│b +│ +│ *\n● Thread · al · 1 comment\n[^z]*?on old b[^z]*? 3│B2 *\n✓ Resolved · bo[^z]*?✎ Draft\n +┃ you draft, not sent\nmy draft"
+               "2│b +│ +│ *\n +┃ ● Thread · al · 1 comment\n[^z]*?┃ on old b[^z]*? 3│B2 *\n +┃ ✓ Resolved · bo[^z]*?┃ ✎ Draft\n +┃ you draft, not sent\n +┃ my draft"
                text)))
     (cl-flet ((row (re &optional right)
                 (goto-char (point-min))
@@ -472,8 +472,10 @@ a forge: requests end up in `frv-test--requests'."
                       (lambda (_obj method resource &optional params &rest _)
                         (push (list method resource params) frv-test--requests)
                         nil))
+                     ((symbol-function 'fate/review--status) #'ignore)
                      ((symbol-function 'fate/review--threads)
-                      (lambda (&rest _) (copy-tree threads)))
+                      (lambda (_repo _pullreq then _fail)
+                        (funcall then (copy-tree threads))))
                      ((symbol-function 'fate/review--resolve)
                       (lambda (_repo _pullreq thread resolved)
                         (push (list 'resolve (plist-get thread :id) resolved)
@@ -671,7 +673,30 @@ line 12
     (should (equal (funcall region-extract-function nil) "│(set"))
     (fate/review--highlight-region (region-beginning) (region-end)
                                    (selected-window) nil)
-    (should-not magit-section--region-overlays)))
+    (should-not magit-section--region-overlays)
+    ;; A thread is indented with text, which is not part of what it says:
+    ;; point goes past it, and it is neither copied nor highlighted.
+    (deactivate-mark)
+    (goto-char (point-min))
+    (fate/review-next-thread)
+    (should (looking-at "● Thread · al · 1 comment"))
+    (should (string-match-p "\\` +┃ \\'"
+                            (buffer-substring (pos-bol) (point))))
+    (setq magit-section-highlight-overlays nil)
+    (magit-section-highlight (magit-current-section))
+    (should (equal (mapcar (##buffer-substring-no-properties
+                            (overlay-start %) (overlay-end %))
+                           (reverse magit-section-highlight-overlays))
+                   (list "● Thread · al · 1 comment\n"
+                         (format-time-string "al %F %R\n"
+                                             (date-to-time
+                                              "2026-01-01T00:00:00Z"))
+                         "why two?\n" "\n")))
+    (push-mark (pos-bol) t t)
+    (forward-line 3)
+    (should (string-match-p
+             "\\`● Thread · al · 1 comment\nal [^\n]*\nwhy two\\?\n\\'"
+             (funcall region-extract-function nil)))))
 
 (ert-deftest frv-test-session-keys ()
   "Files are a key apart, and a review starts where no pull-request is."
@@ -775,41 +800,213 @@ line 12
       (should (eq (keymap-lookup forge-post-mode-map "<remap> <yank>")
                   'fate/review-yank)))))
 
-(ert-deftest frv-test-github-follows-head ()
-  "Github places threads in the pull-request as it is now, so that is shown."
+(ert-deftest frv-test-github-threads-arrive ()
+  "The diff does not wait for the threads, which Github places in the
+pull-request as it is now, so that is what is shown once they are here."
   (skip-unless frv-test--usable)
   (let ((real (symbol-function 'fate/review--threads)))
     (frv-test--with-review
-      (let ((base (oref pullreq base-rev))
-            (head (oref pullreq head-rev))
-            now)
-        (cl-letf (((symbol-function 'ghub-query)
-                   (lambda (&rest _)
-                     `(data
-                       (repository
-                        (pullRequest
-                         (baseRefOid . ,base) (headRefOid . ,now)
-                         (reviewThreads
-                          ((id . "T") (path . "f.el") (diffSide . "RIGHT")
-                           (line . 14) (originalLine . 13)
-                           (comments
-                            ((databaseId . 1) (author (login . "al"))
-                             (body . "hm")
-                             (createdAt . "2026-01-01T00:00:00Z")))))))))))
+      (let* ((base (oref pullreq base-rev))
+             (head (oref pullreq head-rev))
+             asked
+             (answer
+              (lambda (head)
+                (funcall
+                 (plist-get asked :callback)
+                 `(data
+                   (repository
+                    (pullRequest
+                     (baseRefOid . ,base) (headRefOid . ,head)
+                     (reviewThreads
+                      ((id . "T") (path . "f.el") (diffSide . "RIGHT")
+                       (line . 14) (originalLine . 13)
+                       (comments
+                        ((databaseId . 1) (author (login . "al"))
+                         (body . "hm")
+                         (createdAt . "2026-01-01T00:00:00Z"))))))))))))
+        (cl-letf (((symbol-function 'fate/review--threads) real)
+                  ((symbol-function 'ghub-query)
+                   (lambda (_query _variables &rest args)
+                     (setq asked args))))
           ;; Forge last pulled before the second commit was pushed.
           (oset pullreq head-rev base)
-          (setq now head)
-          (should (equal (plist-get (car (funcall real repo pullreq)) :line)
-                         14))
+          (fate/review-refresh)
+          (should (string-match-p "fetching threads…" (buffer-string)))
+          (should-not (string-match-p "(setq more 3)" (buffer-string)))
+          (funcall answer head)
           (should (equal (oref pullreq head-rev) head))
+          (should-not (string-match-p "fetching threads" (buffer-string)))
+          (should (string-match-p
+                   "(setq more 3) *\n +┃ ● Thread · al · 1 comment\n +┃ al [^\n]*\n +┃ hm"
+                   (buffer-string)))
+          ;; An answer nobody waits for any more is dropped.
+          (fate/review-refresh)
+          (let ((late asked))
+            (fate/review-refresh)
+            (let ((current asked))
+              (setq asked late)
+              (funcall answer head)
+              (setq asked current)))
+          (should (string-match-p "fetching threads…" (buffer-string)))
           ;; What was never fetched cannot be shown.
-          (setq now (make-string 40 ?d))
           (should (string-match-p
                    "#7 is at dddddddd"
                    (ert-with-message-capture said
-                     (funcall real repo pullreq)
+                     (funcall answer (make-string 40 ?d))
                      said)))
-          (should (equal (oref pullreq head-rev) head)))))))
+          (should (equal (oref pullreq head-rev) head))
+          ;; A failure is reported, and what was there stays.
+          (fate/review-refresh)
+          (should (string-match-p
+                   "Cannot fetch review threads: (error http 502)"
+                   (ert-with-message-capture said
+                     (funcall (plist-get asked :errorback)
+                              '(error http 502) nil nil nil)
+                     said)))
+          (should-not (string-match-p "fetching threads" (buffer-string)))
+          (should (string-match-p "● Thread · al · 1 comment"
+                                  (buffer-string))))))))
+
+(ert-deftest frv-test-header-line ()
+  "The header line names the file in view and says how the review stands."
+  (skip-unless frv-test--usable)
+  (let ((github (cl-find-method 'fate/review--status nil
+                                '(forge-github-repository t t)))
+        (real (symbol-function 'fate/review--status)))
+    (should github)
+    (frv-test--with-review
+      (should (string-match-p
+               "\\` #7 A change · viewed 0/2 · 1 open thread +\\? keys\\'"
+               (fate/review--header-line (point-min))))
+      (setq fate-review--status '(:ci failed :approved ("bo" "cy")))
+      (should (string-match-p
+               "\\` g.txt  2/2 · viewed 0/2 · 1 open thread · ✗ CI · ✓ bo, cy "
+               (fate/review--header-line
+                (oref (fate/review--section 'fate-review-file-section "g.txt")
+                      start))))
+      (should (eq (get-text-property
+                   (string-match "✗ CI" (fate/review--header-line (point-min)))
+                   'face (fate/review--header-line (point-min)))
+                  'error))
+      ;; Asked of the forge without waiting, each in its own words.
+      (let (asked said)
+        (cl-letf (((symbol-function 'ghub-query)
+                   (lambda (_query _variables &rest args) (setq asked args)))
+                  ((symbol-function 'forge--rest)
+                   (lambda (_obj _method resource _params &rest args)
+                     (funcall
+                      (plist-get args :callback)
+                      (if (string-suffix-p "approvals" resource)
+                          '((approved_by ((user (username . "dee")))))
+                        '((head_pipeline (status . "running"))))))))
+          (funcall real repo pullreq (lambda (status) (setq said status)))
+          (should-not said)
+          (funcall (plist-get asked :callback)
+                   '(data
+                     (repository
+                      (pullRequest
+                       (commits (nodes ((commit (statusCheckRollup
+                                                 (state . "SUCCESS"))))))
+                       (latestOpinionatedReviews
+                        (nodes ((state . "APPROVED") (author (login . "bo")))
+                               ((state . "CHANGES_REQUESTED")
+                                (author (login . "cy")))))))))
+          (should (equal said '(:ci success :approved ("bo") :changes ("cy"))))
+          (funcall real
+                   (forge-gitlab-repository
+                    :id "R" :owner "o" :name "n"
+                    :apihost "gitlab.com/api/v4" :githost "gitlab.com")
+                   pullreq (lambda (status) (setq said status)))
+          (should (equal said '(:ci running :approved ("dee")))))))))
+
+(ert-deftest frv-test-pictures ()
+  "Images the forge keeps and diagrams are shown below their comment."
+  (skip-unless frv-test--usable)
+  (should (equal (fate/review--media
+                  "see ![shot](https://github.com/user-attachments/assets/1)\r
+<img width=\"10\" alt=\"x\" src=\"/uploads/0123abcd/a b.png\">\r
+```mermaid\r\ngraph TD\r\n  A --> B\r\n```\r\n```elisp\n(a)\n```")
+                 '((image "https://github.com/user-attachments/assets/1")
+                   (image "/uploads/0123abcd/a b.png")
+                   (mermaid "graph TD\r\n  A --> B\r\n"))))
+  (let ((github (forge-github-repository
+                 :id "R" :owner "o" :name "n"
+                 :apihost "api.github.com" :githost "github.com"))
+        (gitlab (forge-gitlab-repository
+                 :id "R" :owner "group" :name "n"
+                 :apihost "gitlab.example/api/v4" :githost "gitlab.example"))
+        (fate-review--media (make-hash-table :test #'equal))
+        fetched)
+    (cl-letf (((symbol-function 'ghub--username) (lambda (&rest _) "me"))
+              ((symbol-function 'ghub--token) (lambda (&rest _) "sesame"))
+              ((symbol-function 'fate/review--download)
+               (lambda (url header then) (setq fetched (list url header then)))))
+      ;; The token only goes to the forge, and nobody else is asked at all.
+      (should (equal (fate/review--image-request
+                      github "https://github.com/user-attachments/assets/1")
+                     '("https://github.com/user-attachments/assets/1"
+                       . "Authorization: Bearer sesame")))
+      (should (equal (fate/review--image-request
+                      github "https://user-images.githubusercontent.com/1/a.png")
+                     '("https://user-images.githubusercontent.com/1/a.png")))
+      (should-not (fate/review--image-request github "https://evil.example/a.png"))
+      (should-not (fate/review--image-request github "http://github.com/a.png"))
+      (should (equal (fate/review--image-request gitlab "/uploads/0123abcd/a.png")
+                     '("https://gitlab.example/api/v4/projects/group%2Fn/uploads/0123abcd/a.png"
+                       . "PRIVATE-TOKEN: sesame")))
+      (should (fate/review--image-request
+               gitlab "https://gitlab.example/group/n/uploads/0123abcd/a.png"))
+      (should-not (fate/review--image-request
+                   gitlab "https://evil.example/uploads/0123abcd/a.png"))
+      ;; Markup is hidden, the end of its line is not.
+      (cl-letf (((symbol-function 'forge--fontify-markdown)
+                 (lambda (text) (propertize text 'invisible t))))
+        (let ((text (fate/review--markdown "```\ncode" 40)))
+          (should (get-text-property 0 'invisible text))
+          (should-not (get-text-property 3 'invisible text))))
+      ;; What nobody is asked for is not marked.  The rest is marked
+      ;; where it is written, and fetched once.
+      (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                ((symbol-function 'forge--fontify-markdown) #'identity))
+        (should (equal (fate/review--markdown
+                        "a ![x](https://evil.example/a.png) b" 40 github)
+                       "a ![x](https://evil.example/a.png) b"))
+        (should-not fetched)
+        (let* ((url "https://github.com/user-attachments/assets/1")
+               (body (format "see ![shot](%s) here" url))
+               (text (fate/review--markdown body 80 github)))
+          (should (equal (substring-no-properties text)
+                         (format "see ▨ ![shot](%s) here" url)))
+          (should-not (get-text-property 3 'fate-review-picture text))
+          (should (equal (get-text-property 4 'fate-review-picture text) url))
+          (should (equal (get-text-property (+ 13 (length url))
+                                            'fate-review-picture text)
+                         url))
+          (should-not (get-text-property (+ 14 (length url))
+                                         'fate-review-picture text))
+          (should (equal (take 2 fetched)
+                         (list url "Authorization: Bearer sesame")))
+          (should (eq (gethash url fate-review--media) 'pending))
+          (let ((then (nth 2 fetched)))
+            (setq fetched nil)
+            (fate/review--markdown body 80 github)
+            (should-not fetched)
+            (funcall then "bytes")
+            (should (equal (gethash url fate-review--media)
+                           '(nil . "bytes")))
+            ;; RET on it shows it in a buffer of its own.
+            (puthash url '(svg . "<svg/>") fate-review--media)
+            (with-temp-buffer
+              (insert text)
+              (goto-char 6)
+              (save-window-excursion
+                (fate/review-visit)
+                (should (equal (buffer-name) "*forge-review-picture*"))
+                (should (equal (plist-get (cdr (get-text-property
+                                                (point) 'display))
+                                          :data)
+                               "<svg/>"))
+                (kill-buffer)))))))))
 
 (ert-deftest frv-test-gitlab-revs ()
   "Forge stores no commits for a merge-request, so Gitlab is asked for them."
@@ -894,7 +1091,14 @@ line 12
                                  (base_sha . ,base) (start_sha . ,base)
                                  (head_sha . ,head)
                                  (new_path . "f.el") (old_path . "f.el")
-                                 (old_line . 13)))))
+                                 (old_line . 13)
+                                 ;; A draft note without a range is an
+                                 ;; internal server error.
+                                 (line_range
+                                  (start (line_code . ,(funcall code 13 13))
+                                         (type . "old") (old_line . 13))
+                                  (end (line_code . ,(funcall code 13 13))
+                                       (type . "old") (old_line . 13)))))))
       (should (equal (nth 2 (nth 1 requests))
                      `((note . "range remark")
                        (position
