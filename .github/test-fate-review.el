@@ -919,6 +919,95 @@ pull-request as it is now, so that is what is shown once they are here."
                    pullreq (lambda (status) (setq said status)))
           (should (equal said '(:ci running :approved ("dee")))))))))
 
+(ert-deftest frv-test-pictures ()
+  "Images the forge keeps and diagrams are shown below their comment."
+  (skip-unless frv-test--usable)
+  (should (equal (fate/review--media
+                  "see ![shot](https://github.com/user-attachments/assets/1)\r
+<img width=\"10\" alt=\"x\" src=\"/uploads/0123abcd/a b.png\">\r
+```mermaid\r\ngraph TD\r\n  A --> B\r\n```\r\n```elisp\n(a)\n```")
+                 '((image "https://github.com/user-attachments/assets/1")
+                   (image "/uploads/0123abcd/a b.png")
+                   (mermaid "graph TD\r\n  A --> B\r\n"))))
+  (let ((github (forge-github-repository
+                 :id "R" :owner "o" :name "n"
+                 :apihost "api.github.com" :githost "github.com"))
+        (gitlab (forge-gitlab-repository
+                 :id "R" :owner "group" :name "n"
+                 :apihost "gitlab.example/api/v4" :githost "gitlab.example"))
+        (fate-review--media (make-hash-table :test #'equal))
+        fetched)
+    (cl-letf (((symbol-function 'ghub--username) (lambda (&rest _) "me"))
+              ((symbol-function 'ghub--token) (lambda (&rest _) "sesame"))
+              ((symbol-function 'fate/review--download)
+               (lambda (url header then) (setq fetched (list url header then)))))
+      ;; The token only goes to the forge, and nobody else is asked at all.
+      (should (equal (fate/review--image-request
+                      github "https://github.com/user-attachments/assets/1")
+                     '("https://github.com/user-attachments/assets/1"
+                       . "Authorization: Bearer sesame")))
+      (should (equal (fate/review--image-request
+                      github "https://user-images.githubusercontent.com/1/a.png")
+                     '("https://user-images.githubusercontent.com/1/a.png")))
+      (should-not (fate/review--image-request github "https://evil.example/a.png"))
+      (should-not (fate/review--image-request github "http://github.com/a.png"))
+      (should (equal (fate/review--image-request gitlab "/uploads/0123abcd/a.png")
+                     '("https://gitlab.example/api/v4/projects/group%2Fn/uploads/0123abcd/a.png"
+                       . "PRIVATE-TOKEN: sesame")))
+      (should (fate/review--image-request
+               gitlab "https://gitlab.example/group/n/uploads/0123abcd/a.png"))
+      (should-not (fate/review--image-request
+                   gitlab "https://evil.example/uploads/0123abcd/a.png"))
+      ;; Markup is hidden, the end of its line is not.
+      (cl-letf (((symbol-function 'forge--fontify-markdown)
+                 (lambda (text) (propertize text 'invisible t))))
+        (let ((text (fate/review--markdown "```\ncode" 40)))
+          (should (get-text-property 0 'invisible text))
+          (should-not (get-text-property 3 'invisible text))))
+      ;; What nobody is asked for is not marked.  The rest is marked
+      ;; where it is written, and fetched once.
+      (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                ((symbol-function 'forge--fontify-markdown) #'identity))
+        (should (equal (fate/review--markdown
+                        "a ![x](https://evil.example/a.png) b" 40 github)
+                       "a ![x](https://evil.example/a.png) b"))
+        (should-not fetched)
+        (let* ((url "https://github.com/user-attachments/assets/1")
+               (body (format "see ![shot](%s) here" url))
+               (text (fate/review--markdown body 80 github)))
+          (should (equal (substring-no-properties text)
+                         (format "see ▨ ![shot](%s) here" url)))
+          (should-not (get-text-property 3 'fate-review-picture text))
+          (should (equal (get-text-property 4 'fate-review-picture text) url))
+          (should (equal (get-text-property (+ 13 (length url))
+                                            'fate-review-picture text)
+                         url))
+          (should-not (get-text-property (+ 14 (length url))
+                                         'fate-review-picture text))
+          (should (equal (take 2 fetched)
+                         (list url "Authorization: Bearer sesame")))
+          (should (eq (gethash url fate-review--media) 'pending))
+          (let ((then (nth 2 fetched)))
+            (setq fetched nil)
+            (fate/review--markdown body 80 github)
+            (should-not fetched)
+            (funcall then "bytes")
+            (should (equal (gethash url fate-review--media)
+                           '(nil . "bytes")))
+            ;; RET on it shows it in a buffer of its own.
+            (puthash url '(svg . "<svg/>") fate-review--media)
+            (with-temp-buffer
+              (insert text)
+              (goto-char 6)
+              (save-window-excursion
+                (fate/review-visit)
+                (should (equal (buffer-name) "*forge-review-picture*"))
+                (should (equal (plist-get (cdr (get-text-property
+                                                (point) 'display))
+                                          :data)
+                               "<svg/>"))
+                (kill-buffer)))))))))
+
 (ert-deftest frv-test-gitlab-revs ()
   "Forge stores no commits for a merge-request, so Gitlab is asked for them."
   (skip-unless frv-test--usable)

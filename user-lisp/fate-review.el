@@ -39,6 +39,11 @@
 (require 'forge)
 (require 'ansi-color)
 
+(declare-function posframe-show "ext:posframe")
+(declare-function posframe-hide "ext:posframe")
+(declare-function posframe-hidehandler-when-buffer-switch "ext:posframe")
+(declare-function pele-render-async "ext:pele")
+
 (defcustom fate/review-github-image-repo nil
   "\"OWNER/NAME\" of a repository to commit pasted images to, or nil.
 If nil, which is the default, an image is attached the way Github's
@@ -814,6 +819,7 @@ in which %s stands for the file."
   (add-hook 'magit-refresh-buffer-hook
             (lambda () (fate/review--goto fate-review--where)) nil t)
   (add-hook 'window-size-change-functions #'fate/review--fit nil t)
+  (add-hook 'post-command-hook #'fate/review--peek nil t)
   (setq-local redisplay-highlight-region-function
               #'fate/review--highlight-region)
   (setq-local region-extract-function #'fate/review--region-extract)
@@ -882,13 +888,200 @@ Lines are truncated in the review buffer, for the sake of the diff."
       (forward-line))
     (buffer-string)))
 
-(defun fate/review--insert-comment (author note body width)
+;;;; Pictures
+
+(defvar fate-review--media (make-hash-table :test #'equal)
+  "The pictures of comments: images by address, diagrams by source.
+A value is (TYPE . DATA) for `create-image', `pending' or `failed'.")
+
+(defun fate/review--media (body)
+  "Return the pictures the comment BODY has, in order.
+Each is (image URL) or (mermaid SOURCE)."
+  (let ((pos 0) found)
+    (while (string-match
+            (concat "!\\[[^]\n]*\\](\\([^) \n]+\\)[^)\n]*)"
+                    "\\|<img[^>]*?src=\"\\([^\"]+\\)\""
+                    "\\|^```mermaid[ \t\r]*\n\\(\\(?:.*\n\\)*?\\)```")
+            body pos)
+      (setq pos (match-end 0))
+      (push (if-let* ((source (match-string 3 body)))
+                (list 'mermaid source)
+              (list 'image (or (match-string 1 body) (match-string 2 body))))
+            found))
+    (nreverse found)))
+
+(cl-defgeneric fate/review--image-request (_repo _url)
+  "Return (URL . HEADER) to fetch the image at URL of a comment with.
+Return nil unless the forge itself keeps it: asking any other host
+would tell it who reads the comment, and when."
+  nil)
+
+(cl-defmethod fate/review--image-request ((repo forge-github-repository) url)
+  (let ((host (url-host (url-generic-parse-url url))))
+    (cond ((not (string-prefix-p "https://" url)) nil)
+          ((equal host (oref repo githost))
+           (let ((api (oref repo apihost)))
+             (cons url (concat "Authorization: Bearer "
+                               (ghub--token api (ghub--username api)
+                                            'forge)))))
+          ((string-suffix-p ".githubusercontent.com" (or host ""))
+           (list url)))))
+
+(cl-defmethod fate/review--image-request ((repo forge-gitlab-repository) url)
+  ;; An upload is a path in the project, which only a browser that is
+  ;; logged in may fetch, but the API hands it out for the token.
+  (let ((api (oref repo apihost)))
+    (and (string-match "\\`\\(?:https?://\\([^/]+\\)\\)?/\\(?:.*/\\)?uploads/\\([0-9a-f]+\\)/\\([^?#]+\\)" url)
+         (member (match-string 1 url) (list nil (oref repo githost)))
+         (cons (format "%s://%s%s"
+                       (if (member api ghub-insecure-hosts) "http" "https")
+                       api
+                       (forge--format-resource
+                        repo (format "/projects/:project/uploads/%s/%s"
+                                     (match-string 2 url)
+                                     (match-string 3 url))))
+               (concat "PRIVATE-TOKEN: "
+                       (ghub--token api (ghub--username api 'gitlab)
+                                    'forge nil 'gitlab))))))
+
+(defun fate/review--download (url header then)
+  "Fetch URL, sending HEADER if non-nil, and call THEN with the bytes.
+Call it with nil if they cannot be had.  Do not wait."
+  (let* ((buffer (generate-new-buffer " *fate-review-download*" t))
+         (process
+          (make-process
+           :name "fate-review-download" :buffer buffer :noquery t
+           :connection-type 'pipe :coding 'binary
+           ;; The address comes out of a comment: it is taken as it is,
+           ;; as an address only, and for no more than a picture.
+           :command (list "curl" "-sSfLg" "--proto" "=https,http"
+                          "--max-filesize" "20000000" "--max-time" "30"
+                          "-K" "-" "--url" url)
+           :sentinel
+           (lambda (process _event)
+             (unless (process-live-p process)
+               (funcall then (and (zerop (process-exit-status process))
+                                  (with-current-buffer buffer
+                                    (buffer-string))))
+               (kill-buffer buffer))))))
+    (with-current-buffer buffer
+      (set-buffer-multibyte nil))
+    ;; The token goes through stdin to keep it out of the process list.
+    (process-send-string process (if header
+                                     (format "header = \"%s\"\n" header)
+                                   "\n"))
+    (process-send-eof process)))
+
+(defun fate/review--peek ()
+  "Show the picture point is on in a frame of its own below it, and
+no other.  In the buffer a picture would push away what is being read,
+when it arrives and whenever it is passed."
+  (let ((what (get-text-property (point) 'fate-review-picture))
+        (frame " *fate-review-picture*"))
+    (if (not what)
+        (when (featurep 'posframe)
+          (posframe-hide frame))
+      (require 'posframe)
+      (let* ((image
+              (pcase (gethash what fate-review--media)
+                (`(,type . ,data)
+                 ;; Of what is no image `create-image' makes nil, or an
+                 ;; error.
+                 (or (ignore-errors
+                       (create-image data type t
+                                     :max-width (/ (frame-pixel-width) 2)
+                                     :max-height (/ (frame-pixel-height) 2)))
+                     "not a picture Emacs can show"))
+                ('pending "loading…")
+                (_ "could not be loaded")))
+             ;; A frame fitted to its buffer is as narrow as it was before.
+             (size (and (consp image) (image-size image t))))
+        (posframe-show
+         frame
+         :string (if size (propertize " " 'display image) image)
+         :width (and size (ceiling (car size) (frame-char-width)))
+         :height (and size (ceiling (cdr size) (frame-char-height)))
+         ;; Where the picture is written, not wherever in it point is.
+         :position (or (previous-single-property-change
+                        (1+ (point)) 'fate-review-picture nil (pos-bol))
+                       (point))
+         :border-width 1
+         :border-color (face-foreground 'shadow nil t)
+         :hidehandler #'posframe-hidehandler-when-buffer-switch)))))
+
+(defun fate/review--picture-wanted (repo kind what)
+  "Return non-nil if the picture WHAT of KIND is one to show.
+If it is not here yet it is fetched or drawn, without waiting."
+  (unless (gethash what fate-review--media)
+    (let ((done (lambda (value)
+                  (puthash what (or value 'failed) fate-review--media)
+                  (with-current-buffer (window-buffer)
+                    (when (derived-mode-p 'fate-review-mode)
+                      (fate/review--peek))))))
+      (puthash what
+               (condition-case nil
+                   (pcase kind
+                     ('image
+                      (pcase (fate/review--image-request repo what)
+                        (`(,url . ,header)
+                         (fate/review--download
+                          url header
+                          (lambda (data)
+                            (funcall done (and data (cons nil data)))))
+                         'pending)))
+                     ('mermaid
+                      (when (fboundp 'pele-render-async)
+                        (pele-render-async
+                         what
+                         (lambda (result)
+                           (funcall done
+                                    (and (plist-get result :ok)
+                                         (cons 'svg
+                                               (plist-get result :svg))))))
+                        'pending)))
+                 (error 'failed))
+               fate-review--media)))
+  (gethash what fate-review--media))
+
+(defun fate/review--markdown (body width &optional repo)
+  "Return the markdown BODY as it is shown, no wider than WIDTH.
+If REPO, where it is from, is given, its pictures are marked with ▨,
+for `fate/review--peek' to show them."
+  (with-temp-buffer
+    (insert (string-trim-right (forge--fontify-markdown body)))
+    (goto-char (point-min))
+    ;; The line of a fence is hidden with its end, which here would put
+    ;; the first line of the code behind the indentation of its own.
+    (while (search-forward "\n" nil t)
+      (remove-text-properties (1- (point)) (point) '(invisible nil)))
+    (goto-char (point-min))
+    ;; What they are is read from BODY, which nothing has filled.
+    (pcase-dolist (`(,kind ,what)
+                   (and repo (display-graphic-p) (fate/review--media body)))
+      (when (and (if (eq kind 'image)
+                     (re-search-forward
+                      (concat "\\(?:!\\[[^]]*\\](\\|<img[^>]*?\\)?"
+                              (regexp-quote what))
+                      nil t)
+                   (re-search-forward "^```mermaid\\(?:.*\n\\)*?```" nil t))
+                 (save-match-data
+                   (fate/review--picture-wanted repo kind what)))
+        (put-text-property (match-beginning 0) (match-end 0)
+                           'fate-review-picture what)
+        (save-excursion
+          (goto-char (match-beginning 0))
+          (insert (propertize "▨ " 'font-lock-face 'shadow
+                              'fate-review-picture what)))))
+    (fate/review--wrap (buffer-string) width)))
+
+(defun fate/review--insert-comment (author note body width &optional repo)
+  "Insert the comment BODY by AUTHOR, with NOTE, no wider than WIDTH.
+Its pictures are marked if REPO, where they are from, is given."
   (insert (propertize author 'font-lock-face 'forge-post-author)
           " "
           note
           "\n"
-          (fate/review--wrap (string-trim-right (forge--fontify-markdown body))
-                             width)
+          (fate/review--markdown body width repo)
           "\n\n"))
 
 (defun fate/review--indented (prefix fn)
@@ -914,7 +1107,8 @@ indented like the thread instead of like itself."
 
 (defun fate/review--insert-thread (thread)
   "Insert THREAD, which may also be a draft of one, as a section at point."
-  (let* ((draft (plist-get thread :draft))
+  (let* ((repo (forge-get-repository forge-buffer-topic))
+         (draft (plist-get thread :draft))
          (reply (plist-get thread :reply-draft))
          (comments (plist-get thread :comments))
          (resolved (plist-get thread :resolved))
@@ -980,10 +1174,10 @@ indented like the thread instead of like itself."
              (or author "(ghost)")
              (propertize (format-time-string "%F %R" (date-to-time created))
                          'font-lock-face 'forge-post-date)
-             body width))
+             body width repo))
           (when-let* ((mine (or reply (and draft thread))))
             (fate/review--insert-comment "you" unsent (plist-get mine :body)
-                                         width))))))))
+                                         width repo))))))))
 
 (defun fate/review--insert-file (file items hide)
   "Insert FILE as a section, with those of ITEMS that belong into it.
@@ -1105,8 +1299,8 @@ Do not insert its diff yet if HIDE is non-nil."
                   (_(not (string-blank-p body))))
         (magit-insert-section (fate-review-description nil t)
           (magit-insert-heading "Description")
-          (insert (fate/review--wrap (forge--fontify-markdown body)
-                                     (or fate-review--width 80))
+          (insert (fate/review--markdown body (or fate-review--width 80)
+                                         (forge-get-repository pullreq))
                   "\n")))
       (insert "\n"))))
 
@@ -1879,30 +2073,54 @@ A viewed file is unmarked again once a later push changes it."
                nil)))
       (_ (user-error "Nothing to visit here")))))
 
+(defun fate/review--open-picture (what)
+  "Show the picture WHAT at its full size, in a buffer of its own.
+There `i +' and `i -' change its size, and `q' leaves."
+  (pcase (gethash what fate-review--media)
+    (`(,type . ,data)
+     (when (featurep 'posframe)
+       (posframe-hide " *fate-review-picture*"))
+     (pop-to-buffer-same-window (get-buffer-create "*forge-review-picture*"))
+     ;; Not `image-mode': that guesses what the bytes are, and takes a
+     ;; diagram for something it then fails to draw.
+     (special-mode)
+     (let ((inhibit-read-only t))
+       (erase-buffer)
+       ;; Of what is no image `create-image' makes nil, or an error.
+       (if-let* ((image (ignore-errors (create-image data type t))))
+           (insert-image image)
+         (insert "Not a picture Emacs can show")))
+     (goto-char (point-min)))
+    ('pending (user-error "The picture is still on its way"))
+    (_ (user-error "The picture could not be loaded"))))
+
 (defun fate/review-visit ()
   "Visit the line at point, of the thread or the file at point.
 If the pull-request is checked out in some worktree, visit the file
 there, where LSP and everything else works, else a blob of it.  The
 old side is always a blob.  The review keeps the whole frame for when
-you come back to it; beside a file its two columns would not fit."
+you come back to it; beside a file its two columns would not fit.
+On a picture of a comment, marked with ▨, show that at its full size."
   (interactive)
-  (pcase-let ((`(,path ,old-path ,side ,line) (fate/review--location)))
-    (with-slots (base-rev head-rev) forge-buffer-topic
-      (let ((worktree (car (seq-find (##equal (nth 1 %) head-rev)
-                                     (magit-list-worktrees)))))
-        (cond
-          ((eq side 'old)
-           (magit-find-file
-            (magit-git-string "merge-base" base-rev head-rev) old-path))
-          (worktree
-           (find-file (expand-file-name path worktree)))
-          (t
-           (magit-find-file head-rev path)
-           (message "Showing a blob; check the pull-request out \
+  (if-let* ((what (get-text-property (point) 'fate-review-picture)))
+      (fate/review--open-picture what)
+    (pcase-let ((`(,path ,old-path ,side ,line) (fate/review--location)))
+      (with-slots (base-rev head-rev) forge-buffer-topic
+        (let ((worktree (car (seq-find (##equal (nth 1 %) head-rev)
+                                       (magit-list-worktrees)))))
+          (cond
+            ((eq side 'old)
+             (magit-find-file
+              (magit-git-string "merge-base" base-rev head-rev) old-path))
+            (worktree
+             (find-file (expand-file-name path worktree)))
+            (t
+             (magit-find-file head-rev path)
+             (message "Showing a blob; check the pull-request out \
 \(`forge-checkout-worktree') to visit the real file")))))
-    (when line
-      (goto-char (point-min))
-      (forward-line (1- line)))))
+      (when line
+        (goto-char (point-min))
+        (forward-line (1- line))))))
 
 (defun fate/review-ediff ()
   "Compare both versions of the file at point using Ediff."
