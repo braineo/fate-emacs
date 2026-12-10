@@ -415,7 +415,7 @@ bold cyan => dim syntax"
     '((?c "comment") (?a "approve") (?r "request changes"))))
 
 (cl-defmethod fate/review--verdicts ((_ forge-gitlab-repository) _pullreq)
-  '((?c "comment") (?a "approve")))
+  '((?c "comment") (?a "approve") (?r "request changes")))
 
 (cl-defgeneric fate/review--submit (repo pullreq drafts verdict body done)
   "Publish DRAFTS as one review with VERDICT, a character, and BODY.
@@ -456,9 +456,11 @@ Call DONE with each draft once it cannot be lost anymore.")
     (forge--rest pullreq "POST"
       "/projects/:project/merge_requests/:number/draft_notes"
       `((note . ,body))))
-  (when (or drafts (not (string-empty-p body)))
+  (when (or drafts (not (string-empty-p body)) (eq verdict ?r))
+    ;; A Gitlab that cannot request changes marks it reviewed instead.
     (forge--rest pullreq "POST"
-      "/projects/:project/merge_requests/:number/draft_notes/bulk_publish"))
+      "/projects/:project/merge_requests/:number/draft_notes/bulk_publish"
+      (and (eq verdict ?r) '((reviewer_state . "requested_changes")))))
   (mapc done drafts)
   (when (eq verdict ?a)
     (forge--rest pullreq "POST"

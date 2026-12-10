@@ -1069,8 +1069,7 @@ pull-request as it is now, so that is what is shown once they are here."
     (fate/review-submit)
     (cl-letf (((symbol-function 'read-multiple-choice)
                (lambda (_prompt choices &rest _)
-                 ;; There is no "request changes" on Gitlab.
-                 (should (equal (mapcar #'car choices) '(?c ?a)))
+                 (should (equal (mapcar #'car choices) '(?c ?a ?r)))
                  (assq ?a choices))))
       (frv-test--write "all in all"))
     (set-buffer review)
@@ -1117,6 +1116,26 @@ pull-request as it is now, so that is what is shown once they are here."
       (should (equal (nth 2 (nth 2 requests))
                      '((note . "a reply") (in_reply_to_discussion_id . 11))))
       (should (equal (nth 2 (nth 3 requests)) '((note . "all in all")))))))
+
+(ert-deftest frv-test-session-gitlab-request-changes ()
+  "On Gitlab changes are requested while publishing the draft notes."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (kill-buffer review)
+    (setq repo (forge-gitlab-repository
+                :id "R" :owner "o" :name "n"
+                :apihost "gitlab.com/api/v4" :githost "gitlab.com"))
+    (setq review (fate/review pullreq))
+    (set-buffer review)
+    (fate/review-submit)
+    (cl-letf (((symbol-function 'read-multiple-choice)
+               (lambda (_prompt choices &rest _) (assq ?r choices))))
+      (frv-test--write "needs work"))
+    (let ((notes "/projects/:project/merge_requests/:number/draft_notes"))
+      (should (equal (reverse frv-test--requests)
+                     `(("POST" ,notes ((note . "needs work")))
+                       ("POST" ,(concat notes "/bulk_publish")
+                        ((reviewer_state . "requested_changes")))))))))
 
 (ert-deftest frv-test-session-resize ()
   "The diffs are rendered again for a window that changed its width."
