@@ -113,7 +113,7 @@ Binary files /dev/null and b/pic.png differ
       (should (string-match-p "(binary file)" text))
       ;; Each thread follows the row that shows its line.
       (should (string-match-p
-               "2│b +│ +│ *\n● Thread · al · 1 comment\n[^z]*?on old b[^z]*? 3│B2 *\n✓ Resolved · bo[^z]*?✎ Draft\n +┃ you draft, not sent\nmy draft"
+               "2│b +│ +│ *\n +┃ ● Thread · al · 1 comment\n[^z]*?┃ on old b[^z]*? 3│B2 *\n +┃ ✓ Resolved · bo[^z]*?┃ ✎ Draft\n +┃ you draft, not sent\n +┃ my draft"
                text)))
     (cl-flet ((row (re &optional right)
                 (goto-char (point-min))
@@ -473,7 +473,8 @@ a forge: requests end up in `frv-test--requests'."
                         (push (list method resource params) frv-test--requests)
                         nil))
                      ((symbol-function 'fate/review--threads)
-                      (lambda (&rest _) (copy-tree threads)))
+                      (lambda (_repo _pullreq then _fail)
+                        (funcall then (copy-tree threads))))
                      ((symbol-function 'fate/review--resolve)
                       (lambda (_repo _pullreq thread resolved)
                         (push (list 'resolve (plist-get thread :id) resolved)
@@ -671,7 +672,30 @@ line 12
     (should (equal (funcall region-extract-function nil) "│(set"))
     (fate/review--highlight-region (region-beginning) (region-end)
                                    (selected-window) nil)
-    (should-not magit-section--region-overlays)))
+    (should-not magit-section--region-overlays)
+    ;; A thread is indented with text, which is not part of what it says:
+    ;; point goes past it, and it is neither copied nor highlighted.
+    (deactivate-mark)
+    (goto-char (point-min))
+    (fate/review-next-thread)
+    (should (looking-at "● Thread · al · 1 comment"))
+    (should (string-match-p "\\` +┃ \\'"
+                            (buffer-substring (pos-bol) (point))))
+    (setq magit-section-highlight-overlays nil)
+    (magit-section-highlight (magit-current-section))
+    (should (equal (mapcar (##buffer-substring-no-properties
+                            (overlay-start %) (overlay-end %))
+                           (reverse magit-section-highlight-overlays))
+                   (list "● Thread · al · 1 comment\n"
+                         (format-time-string "al %F %R\n"
+                                             (date-to-time
+                                              "2026-01-01T00:00:00Z"))
+                         "why two?\n" "\n")))
+    (push-mark (pos-bol) t t)
+    (forward-line 3)
+    (should (string-match-p
+             "\\`● Thread · al · 1 comment\nal [^\n]*\nwhy two\\?\n\\'"
+             (funcall region-extract-function nil)))))
 
 (ert-deftest frv-test-session-keys ()
   "Files are a key apart, and a review starts where no pull-request is."
@@ -775,41 +799,72 @@ line 12
       (should (eq (keymap-lookup forge-post-mode-map "<remap> <yank>")
                   'fate/review-yank)))))
 
-(ert-deftest frv-test-github-follows-head ()
-  "Github places threads in the pull-request as it is now, so that is shown."
+(ert-deftest frv-test-github-threads-arrive ()
+  "The diff does not wait for the threads, which Github places in the
+pull-request as it is now, so that is what is shown once they are here."
   (skip-unless frv-test--usable)
   (let ((real (symbol-function 'fate/review--threads)))
     (frv-test--with-review
-      (let ((base (oref pullreq base-rev))
-            (head (oref pullreq head-rev))
-            now)
-        (cl-letf (((symbol-function 'ghub-query)
-                   (lambda (&rest _)
-                     `(data
-                       (repository
-                        (pullRequest
-                         (baseRefOid . ,base) (headRefOid . ,now)
-                         (reviewThreads
-                          ((id . "T") (path . "f.el") (diffSide . "RIGHT")
-                           (line . 14) (originalLine . 13)
-                           (comments
-                            ((databaseId . 1) (author (login . "al"))
-                             (body . "hm")
-                             (createdAt . "2026-01-01T00:00:00Z")))))))))))
+      (let* ((base (oref pullreq base-rev))
+             (head (oref pullreq head-rev))
+             asked
+             (answer
+              (lambda (head)
+                (funcall
+                 (plist-get asked :callback)
+                 `(data
+                   (repository
+                    (pullRequest
+                     (baseRefOid . ,base) (headRefOid . ,head)
+                     (reviewThreads
+                      ((id . "T") (path . "f.el") (diffSide . "RIGHT")
+                       (line . 14) (originalLine . 13)
+                       (comments
+                        ((databaseId . 1) (author (login . "al"))
+                         (body . "hm")
+                         (createdAt . "2026-01-01T00:00:00Z"))))))))))))
+        (cl-letf (((symbol-function 'fate/review--threads) real)
+                  ((symbol-function 'ghub-query)
+                   (lambda (_query _variables &rest args)
+                     (setq asked args))))
           ;; Forge last pulled before the second commit was pushed.
           (oset pullreq head-rev base)
-          (setq now head)
-          (should (equal (plist-get (car (funcall real repo pullreq)) :line)
-                         14))
+          (fate/review-refresh)
+          (should (string-match-p "fetching threads…" (buffer-string)))
+          (should-not (string-match-p "(setq more 3)" (buffer-string)))
+          (funcall answer head)
           (should (equal (oref pullreq head-rev) head))
+          (should-not (string-match-p "fetching threads" (buffer-string)))
+          (should (string-match-p
+                   "(setq more 3) *\n +┃ ● Thread · al · 1 comment\n +┃ al [^\n]*\n +┃ hm"
+                   (buffer-string)))
+          ;; An answer nobody waits for any more is dropped.
+          (fate/review-refresh)
+          (let ((late asked))
+            (fate/review-refresh)
+            (let ((current asked))
+              (setq asked late)
+              (funcall answer head)
+              (setq asked current)))
+          (should (string-match-p "fetching threads…" (buffer-string)))
           ;; What was never fetched cannot be shown.
-          (setq now (make-string 40 ?d))
           (should (string-match-p
                    "#7 is at dddddddd"
                    (ert-with-message-capture said
-                     (funcall real repo pullreq)
+                     (funcall answer (make-string 40 ?d))
                      said)))
-          (should (equal (oref pullreq head-rev) head)))))))
+          (should (equal (oref pullreq head-rev) head))
+          ;; A failure is reported, and what was there stays.
+          (fate/review-refresh)
+          (should (string-match-p
+                   "Cannot fetch review threads: (error http 502)"
+                   (ert-with-message-capture said
+                     (funcall (plist-get asked :errorback)
+                              '(error http 502) nil nil nil)
+                     said)))
+          (should-not (string-match-p "fetching threads" (buffer-string)))
+          (should (string-match-p "● Thread · al · 1 comment"
+                                  (buffer-string))))))))
 
 (ert-deftest frv-test-gitlab-revs ()
   "Forge stores no commits for a merge-request, so Gitlab is asked for them."
