@@ -4,7 +4,8 @@
 ;; Forge knows nothing about code review.  `fate/review' shows a
 ;; pull-request of GitHub or GitLab the way their "changes" pages do,
 ;; file by file and side by side (rendered by delta), with the review
-;; threads below the lines they are about.
+;; threads below the lines they are about.  It reviews the pull-request
+;; at point, in a list of them as well, and else asks for one.
 ;;
 ;;   c, C-c C-c  comment on the line at point or the lines in the region,
 ;;               on the side point is on; on a thread, reply; on a draft,
@@ -16,9 +17,13 @@
 ;;               when a later push changes it
 ;;   RET         visit the line at point in the real file when the
 ;;               pull-request is checked out (so LSP works), else a blob
-;;   E           ediff the file at point
-;;   ] [         next and previous thread that still needs attention
+;;   e           ediff the file at point
+;;   M-w         copy the region; over several lines of a diff that is the
+;;               code of the side point is on, without the other column
+;;   n p         next and previous line
 ;;   M-n M-p     next and previous file
+;;   ] [         next and previous thread that still needs attention
+;;   SPC DEL     scroll
 ;;   + -         more or less context
 ;;   g           fetch the threads again
 ;;   ?           show all of this as a menu
@@ -141,13 +146,31 @@ line's own number unless it is a context line; Gitlab needs both."
              :patch (concat "diff --git " patch) :lines lines)))
    (cdr (split-string text "^diff --git "))))
 
+(cl-defgeneric fate/review--fill-revs (_repo _pullreq)
+  "Set the base and head commits of PULLREQ, which Forge did not store."
+  nil)
+
+(cl-defmethod fate/review--fill-revs ((_ forge-gitlab-repository) pullreq)
+  ;; Forge pulls merge-requests as a list, but Gitlab only says which
+  ;; commits one is about when asked for that one.  A pull that updates
+  ;; it clears them again, so they are no staler than what Forge knows.
+  (let-alist (forge--rest pullreq "GET"
+               "/projects/:project/merge_requests/:number")
+    (oset pullreq base-rev .diff_refs.start_sha)
+    (oset pullreq head-rev .diff_refs.head_sha)))
+
 (defun fate/review--range (pullreq)
   "Return the range of commits PULLREQ is about, if they are here."
-  (with-slots (base-rev head-rev) pullreq
-    (unless (and base-rev head-rev
-                 (magit-rev-verify base-rev)
-                 (magit-rev-verify head-rev))
-      (user-error "Pull-request commits are missing locally; pull it first"))
+  (unless (oref pullreq head-rev)
+    (fate/review--fill-revs (forge-get-repository pullreq) pullreq))
+  (with-slots (base-rev head-rev slug) pullreq
+    (unless (and base-rev head-rev)
+      (user-error "The forge does not say which commits %s is about" slug))
+    ;; Not `magit-rev-verify', which takes any full hash for granted.
+    (when-let* ((missing (seq-remove #'magit-commit-p (list base-rev head-rev))))
+      (user-error "Commit %s of %s is not in this clone; fetch (f a) and retry"
+                  (string-join (mapcar (##substring % 0 8) missing) ", ")
+                  slug))
     (concat base-rev "..." head-rev)))
 
 (defun fate/review--diff (pullreq)
@@ -184,6 +207,12 @@ line's own number unless it is a context line; Gitlab needs both."
   (goto-char (point-min))
   (while (re-search-forward "[\x3fff80-\x3fffff]+" nil t)
     (replace-match "\ufffd"))
+  ;; It shows git's remark about a missing final newline across both
+  ;; columns, and does not pair the lines around it anymore.  At the end
+  ;; of the line it is about, the remark is just another difference.
+  (goto-char (point-min))
+  (while (re-search-forward "\n\\(?:\e\\[[0-9;]*m\\)*\\\\ " nil t)
+    (replace-match " \\ " t t))
   ;; A line of a minified or generated file can fill hundreds of screens,
   ;; and take seconds to wrap.
   (goto-char (point-min))
@@ -454,7 +483,7 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
 
 (cl-defmethod fate/review--resolve ((repo forge-github-repository)
                                     _pullreq thread resolved)
-  (ghub-query (ghub--prepare-mutation
+  (ghub-query (forge--prepare-mutation
                (if resolved 'resolveReviewThread 'unresolveReviewThread))
     `((input (threadId . ,(plist-get thread :id))))
     :synchronous t :auth 'forge :host (oref repo apihost)))
@@ -555,6 +584,11 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
 (cl-defmethod magit-section-ident-value ((section fate-review-thread-section))
   (plist-get (oref section value) :id))
 
+(cl-defmethod magit-section-highlight ((section fate-review-file-section))
+  "Highlight only the heading; on the diff it would hide what changed."
+  (with-slots (start content end) section
+    (magit-section-highlight-range start (or content end))))
+
 (defvar-keymap fate-review-mode-map
   :parent magit-mode-map
   "RET"     #'fate/review-visit
@@ -564,9 +598,20 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
   "s"       #'fate/review-submit
   "t"       #'fate/review-toggle-resolved
   "v"       #'fate/review-toggle-viewed
+  "e"       #'fate/review-ediff
   "E"       #'fate/review-ediff
+  ;; By line, for there is nothing between a file and its lines to
+  ;; move by; in Magit these move by section, here from file to file.
+  "n"       #'next-line
+  "p"       #'previous-line
+  "M-n"     #'fate/review-next-file
+  "M-p"     #'fate/review-previous-file
   "]"       #'fate/review-next-thread
   "["       #'fate/review-previous-thread
+  ;; Magit's commands for these keys ask for a commit to show.
+  "SPC"     #'scroll-up-command
+  "S-SPC"   #'scroll-down-command
+  "DEL"     #'scroll-down-command
   "+"       #'fate/review-more-context
   "-"       #'fate/review-less-context
   "g"       #'fate/review-refresh
@@ -584,6 +629,9 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
   (add-hook 'magit-refresh-buffer-hook
             (lambda () (fate/review--goto fate-review--where)) nil t)
   (add-hook 'window-size-change-functions #'fate/review--fit nil t)
+  (setq-local redisplay-highlight-region-function
+              #'fate/review--highlight-region)
+  (setq-local region-extract-function #'fate/review--region-extract)
   (setq fate-review--rendered (make-hash-table :test #'equal)))
 
 (defvar fate-review--hide nil
@@ -927,6 +975,7 @@ Rendering everything at once makes opening a big pull-request slow."
         "\\<fate-review-mode-map>\\[fate/review-comment] comment  \
 \\[fate/review-submit] submit review  \\[fate/review-toggle-viewed] viewed  \
 \\[fate/review-toggle-resolved] resolve  \\[fate/review-visit] visit  \
+\\[fate/review-next-file] next file  \\[fate/review-next-thread] next thread  \
 \\[fate/review-menu] more"))
       (magit-insert-section (fate-review-root)
         (fate/review--insert-header)
@@ -1039,7 +1088,9 @@ big the pull-request is.  Without PATH refresh the whole buffer."
 ;;;###autoload
 (defun fate/review (pullreq)
   "Review PULLREQ: its changes side by side, with the review threads."
-  (interactive (list (forge-current-pullreq t)))
+  (interactive
+   (list (or (forge-current-pullreq)
+             (forge-get-pullreq (forge-read-pullreq "Review pull-request")))))
   (unless (executable-find "delta")
     (user-error "Reviewing needs delta, see https://github.com/dandavison/delta"))
   (let* ((repo (forge-get-repository pullreq))
@@ -1086,6 +1137,16 @@ big the pull-request is.  Without PATH refresh the whole buffer."
 (defun fate/review--file (path)
   (seq-find (##equal (plist-get % :path) path) fate-review--files))
 
+(defun fate/review--side-at (pos)
+  "Return the side of the diff POS is on, if it is on a line of one."
+  (save-excursion
+    (goto-char pos)
+    (and (get-text-property (pos-bol) 'fate-review-row)
+         (if (>= pos (next-single-property-change
+                      (pos-bol) 'fate-review-right nil (pos-eol)))
+             'new
+           'old))))
+
 (defun fate/review--row (pos &optional side)
   "Return (FILE SIDE LINE) for the diff line shown at POS.
 SIDE is the one POS is on, or optional SIDE, if it shows a line there."
@@ -1093,18 +1154,88 @@ SIDE is the one POS is on, or optional SIDE, if it shows a line there."
     (goto-char pos)
     (and-let* ((row (get-text-property (pos-bol) 'fate-review-row))
                (section (fate/review--file-section pos))
-               (side (or side
-                         (if (>= pos (next-single-property-change
-                                      (pos-bol) 'fate-review-right
-                                      nil (pos-eol)))
-                             'new
-                           'old)))
+               (side (or side (fate/review--side-at pos)))
                (side (cond ((and (eq side 'new) (cdr row)) 'new)
                            ((car row) 'old)
                            ('new))))
       (list (fate/review--file (oref section value))
             side
             (if (eq side 'old) (car row) (cdr row))))))
+
+;;; Region
+
+(defun fate/review--region-side (beg end)
+  "Return the side whose code a region from BEG to END selects, if any.
+Within one line a region is the text it covers, as anywhere.  Over
+several lines of a diff that would be both columns and their line
+numbers, so there it is the whole lines of the side point is on."
+  (and (not (bound-and-true-p rectangle-mark-mode))
+       (save-excursion (goto-char beg) (< (pos-eol) end))
+       (or (fate/review--side-at (point))
+           (fate/review--side-at (if (= (point) beg) end beg)))))
+
+(defun fate/review--side-number (side)
+  "Return the number of the line shown on SIDE of the line at point, if any."
+  (and-let* ((row (get-text-property (pos-bol) 'fate-review-row)))
+    (if (eq side 'old) (car row) (cdr row))))
+
+(defun fate/review--highlight-region (start end window rol)
+  "Highlight only the code the region selects, if it selects one side."
+  (if-let* ((side (fate/review--region-side start end)))
+      (progn
+        ;; ponytail: made anew on each redisplay; keep them while START,
+        ;; END and SIDE are the same if selecting thousands of lines lags.
+        (magit-section--unhighlight-region rol)
+        (save-excursion
+          (goto-char start)
+          (while (< (point) end)
+            (when-let* ((_(fate/review--side-number side))
+                        (right (text-property-any (pos-bol) (pos-eol)
+                                                  'fate-review-right t))
+                        ;; The code begins after the line number.
+                        (code (save-excursion
+                                (goto-char (if (eq side 'old)
+                                               (pos-bol)
+                                             (1+ right)))
+                                (and (search-forward "│" (pos-eol) t)
+                                     (point))))
+                        ;; On the right up to the edge of the window,
+                        ;; which takes the newline.
+                        (ov (make-overlay code (if (eq side 'old)
+                                                   right
+                                                 (min (1+ (pos-eol))
+                                                      (point-max))))))
+              (overlay-put ov 'face 'region)
+              (overlay-put ov 'window window)
+              (push ov magit-section--region-overlays))
+            (forward-line)))
+        nil)
+    (magit-section--highlight-region start end window rol)))
+
+(defun fate/review--region-extract (method)
+  "Return only the code the region selects, if it selects one side.
+The lines are as they are in the file, not wrapped, cut or padded."
+  (let* ((beg (region-beginning))
+         (end (region-end))
+         (side (and (not method) (fate/review--region-side beg end)))
+         last lines)
+    (when side
+      (save-excursion
+        (goto-char beg)
+        (while (< (point) end)
+          (when-let* ((n (fate/review--side-number side))
+                      (_(not (invisible-p (pos-bol))))
+                      (file (fate/review--file
+                             (oref (fate/review--file-section) value)))
+                      ;; A wrapped line is shown on several.
+                      (_(not (and (eq file (car last)) (eql n (cdr last))))))
+            (setq last (cons file n))
+            (push (nth 3 (gethash (cons side n) (plist-get file :lines)))
+                  lines))
+          (forward-line))))
+    (if lines
+        (string-join (nreverse lines) "\n")
+      (funcall (default-value 'region-extract-function) method))))
 
 ;;; Drafts
 
@@ -1341,6 +1472,27 @@ A viewed file is unmarked again once a later push changes it."
     (unless viewed
       (ignore-errors (magit-section-forward-sibling)))))
 
+(defun fate/review-next-file (&optional backward)
+  "Move to the next file, and show as much of it as the window holds."
+  (interactive)
+  (let* ((files (seq-filter #'fate-review-file-section-p
+                            (oref magit-root-section children)))
+         (file (or (if backward
+                       (seq-find (##< (oref % start) (point)) (reverse files))
+                     (seq-find (##> (oref % start) (point)) files))
+                   (user-error "No more files"))))
+    (magit-section-goto file)
+    ;; At the top of the window, unless all of it is in sight as it is.
+    (unless (or (not (eq (window-buffer) (current-buffer)))
+                (and (pos-visible-in-window-p (oref file start))
+                     (pos-visible-in-window-p (oref file end))))
+      (set-window-start nil (oref file start)))))
+
+(defun fate/review-previous-file ()
+  "Move to the file point is in, or from its heading to the previous one."
+  (interactive)
+  (fate/review-next-file t))
+
 (defun fate/review-next-thread (&optional backward)
   "Move to the next thread that is unresolved or has a draft."
   (interactive)
@@ -1424,10 +1576,12 @@ you come back to it; beside a file its two columns would not fit."
    ["File"
     ("v" "toggle viewed" fate/review-toggle-viewed)
     ("RET" "visit line in file" fate/review-visit)
-    ("E" "ediff" fate/review-ediff)
+    ("e" "ediff" fate/review-ediff)
     ("+" "more context" fate/review-more-context)
     ("-" "less context" fate/review-less-context)]
    ["Move"
+    ("M-n" "next file" fate/review-next-file)
+    ("M-p" "previous file" fate/review-previous-file)
     ("]" "next open thread" fate/review-next-thread)
     ("[" "previous open thread" fate/review-previous-thread)
     ("g" "fetch threads again" fate/review-refresh)]])

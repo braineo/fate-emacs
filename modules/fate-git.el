@@ -69,8 +69,11 @@
       (kill-new ref)
       (message "Copied \"%s\"" ref)))
   (keymap-set magit-mode-map "C-c M-w" #'fate/forge-copy-topic-reference)
-  ;; Code review, see user-lisp/fate-review.el
-  (keymap-set forge-pullreq-mode-map "C-c C-d" #'fate/review)
+  ;; Code review, see user-lisp/fate-review.el.  In any Magit buffer, for
+  ;; the pull-request at point if there is one.
+  (keymap-set magit-mode-map "C-c C-d" #'fate/review)
+  (transient-append-suffix 'forge-dispatch "v p"
+    '("v r" "review" fate/review))
 
   ;; Add user name highlight
   (font-lock-add-keywords 'forge-post-mode

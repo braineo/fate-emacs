@@ -277,14 +277,18 @@ index 6c81b4d..0000000
   (with-temp-buffer
     (insert "+a" (string #x3fffa9 #x3fffa9) "b\n"
             "+\e[32m" (make-string 1990 ?x) "\e[1;32m" (make-string 500 ?y) "\n"
-            "+short\n")
+            "+short\n"
+            "-end\e[m\n\e[31m\\ No newline at end of file\e[m\n+end\n")
     (fate/review--tame-patch)
     (should (equal (split-string (buffer-string) "\n")
                    (list "+a\ufffdb"
                          ;; Cut inside a color sequence, which must not be left half.
                          (concat "+\e[32m" (make-string 1990 ?x)
                                  "\e[m … 503 more characters")
-                         "+short" "")))))
+                         "+short"
+                         ;; Git's remark is not a line of its own.
+                         "-end\e[m \\ No newline at end of file\e[m"
+                         "+end" "")))))
 
 (ert-deftest frv-test-odd-content ()
   "Lines keep their numbers after bytes that are not UTF-8, and CRLF."
@@ -582,6 +586,107 @@ line 12
       (forge-post-submit))
     (set-buffer review)
     (should (= 2 (length (plist-get fate-review--store :drafts))))))
+
+(ert-deftest frv-test-session-colors-and-copy ()
+  "In a file the diff keeps its colors, and a region is the code of one side."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    ;; Magit paints the current section, but here only the heading of a file.
+    (frv-test--goto "│(setq more 3)" t)
+    (magit-section-update-highlight t)
+    (should-not (overlays-at (point)))
+    (should (overlays-at (oref (fate/review--file-section) start)))
+    ;; Over several lines, a region is the lines of the side point is on.
+    (frv-test--goto "│line 12" t)
+    (push-mark (point) t t)
+    (frv-test--goto "│(setq more 3)" t)
+    (activate-mark)
+    (should (equal (funcall region-extract-function nil)
+                   "line 12\n(setq value 2)\n(setq more 3)"))
+    (fate/review--highlight-region (region-beginning) (region-end)
+                                   (selected-window) nil)
+    (should (equal (mapcar (lambda (ov)
+                             (string-trim (buffer-substring-no-properties
+                                           (overlay-start ov) (overlay-end ov))))
+                           (reverse magit-section--region-overlays))
+                   '("line 12" "(setq value 2)" "(setq more 3)")))
+    (frv-test--goto "│(setq value 1)")
+    (should (equal (funcall region-extract-function nil)
+                   "line 12\n(setq value 1)"))
+    ;; Within a line it is the text it covers, as anywhere.
+    (push-mark (point) t t)
+    (forward-char 5)
+    (should (equal (funcall region-extract-function nil) "│(set"))
+    (fate/review--highlight-region (region-beginning) (region-end)
+                                   (selected-window) nil)
+    (should-not magit-section--region-overlays)))
+
+(ert-deftest frv-test-session-keys ()
+  "Files are a key apart, and a review starts where no pull-request is."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (should (eq (keymap-lookup fate-review-mode-map "M-n")
+                'fate/review-next-file))
+    ;; Lines are a key apart too, and point stays in its column.
+    (frv-test--goto "│line 12" t)
+    (let ((column (current-column)))
+      (execute-kbd-macro (kbd "n"))
+      (should (equal (cdr (fate/review--row (point))) '(new 13)))
+      (should (= (current-column) column))
+      (execute-kbd-macro (kbd "p p"))
+      (should (equal (cdr (fate/review--row (point))) '(new 11))))
+    ;; From file to file, not stopping at the thread in the first.
+    (goto-char (point-min))
+    (fate/review-next-file)
+    (should (looking-at "○ M f.el"))
+    (fate/review-next-file)
+    (should (looking-at "○ M g.txt"))
+    (should-error (fate/review-next-file) :type 'user-error)
+    ;; Back to the heading of the file point is in, then to the one before.
+    (frv-test--goto "│here" t)
+    (fate/review-previous-file)
+    (should (looking-at "○ M g.txt"))
+    (fate/review-previous-file)
+    (should (looking-at "○ M f.el"))
+    (should-error (fate/review-previous-file) :type 'user-error)
+    ;; With no pull-request at point, one is asked for.
+    (kill-buffer review)
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'forge-current-pullreq) #'ignore)
+                ((symbol-function 'forge-read-pullreq) (lambda (_) "P"))
+                ((symbol-function 'forge-get-pullreq)
+                 (lambda (id) (and (equal id "P") pullreq))))
+        (setq review (call-interactively #'fate/review))))
+    (should (string-match-p "#7 A change"
+                            (with-current-buffer review (buffer-string))))))
+
+(ert-deftest frv-test-gitlab-revs ()
+  "Forge stores no commits for a merge-request, so Gitlab is asked for them."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (kill-buffer review)
+    (let ((base (oref pullreq base-rev))
+          (head (oref pullreq head-rev)))
+      (setq repo (forge-gitlab-repository
+                  :id "R" :owner "o" :name "n"
+                  :apihost "gitlab.com/api/v4" :githost "gitlab.com"))
+      (oset pullreq base-rev nil)
+      (oset pullreq head-rev nil)
+      (cl-letf (((symbol-function 'forge--rest)
+                 (lambda (_obj method resource &rest _)
+                   (push (list method resource) frv-test--requests)
+                   `((diff_refs (start_sha . ,base) (head_sha . ,head))))))
+        (setq review (fate/review pullreq)))
+      (should (equal frv-test--requests
+                     '(("GET" "/projects/:project/merge_requests/:number"))))
+      (should (equal (oref pullreq head-rev) head))
+      (should (string-match-p "(setq more 3)"
+                              (with-current-buffer review (buffer-string))))
+      ;; A commit that was never fetched is named instead of given to git.
+      (oset pullreq head-rev (make-string 40 ?d))
+      (should (string-match-p
+               "dddddddd"
+               (cadr (should-error (fate/review pullreq) :type 'user-error)))))))
 
 (ert-deftest frv-test-session-gitlab ()
   "On Gitlab a review is draft notes that are published together."
