@@ -725,11 +725,19 @@ in which %s stands for the file."
 (defvar fate-review--hide nil
   "While a file section is inserted, whether to `hide' or `show' it.")
 
+(defvar fate-review--toggled nil
+  "The id of the thread that is being resolved or unresolved.")
+
 (defun fate/review--visibility (section)
-  "Decide whether the file SECTION is folded, instead of Magit's cache.
-That only knows what was last seen, not what is still to be shown."
-  (and (fate-review-file-section-p section)
-       fate-review--hide))
+  "Decide whether SECTION is folded, instead of Magit's cache.
+That only knows what was last seen, not what is still to be shown:
+a file, or a thread that was just resolved or unresolved."
+  (cond ((fate-review-file-section-p section) fate-review--hide)
+        ((and fate-review--toggled
+              (fate-review-thread-section-p section)
+              (equal (plist-get (oref section value) :id)
+                     fate-review--toggled))
+         (if (plist-get (oref section value) :resolved) 'hide 'show))))
 
 (defun fate/review--items ()
   "Return the threads, with their draft replies, and the draft threads."
@@ -802,7 +810,8 @@ Lines are truncated in the review buffer, for the sake of the diff."
                   (propertize "┃ " 'face (if (or draft reply)
                                              'warning
                                            'shadow))))
-         (width (max 20 (- (or fate-review--width 80) (length prefix) 1))))
+         (width (max 20 (- (or fate-review--width 80) (length prefix) 1)))
+         body)
     (magit-insert-section (fate-review-thread-section
                            thread (and resolved (not reply)))
       (magit-insert-heading
@@ -835,6 +844,11 @@ Lines are truncated in the review buffer, for the sake of the diff."
                             ""))))
           'font-lock-face 'shadow)
          (and reply (propertize " · ✎ draft reply" 'font-lock-face 'warning))))
+      ;; The first line of the body is indented with text.  Redisplay
+      ;; takes the prefix of a line from its first character even if
+      ;; that is hidden, so a folded body would indent the row below it.
+      (setq body (point))
+      (insert prefix)
       (when-let* ((_(not (plist-get thread :line)))
                   (hunk (plist-get thread :hunk)))
         (insert (propertize
@@ -851,7 +865,8 @@ Lines are truncated in the review buffer, for the sake of the diff."
         (fate/review--insert-comment "you" unsent (plist-get mine :body)
                                      width)))
     (add-text-properties beg (point)
-                         (list 'line-prefix prefix 'wrap-prefix prefix))))
+                         (list 'line-prefix prefix 'wrap-prefix prefix))
+    (remove-text-properties body (1+ body) '(line-prefix nil))))
 
 (defun fate/review--insert-file (file items hide)
   "Insert FILE as a section, with those of ITEMS that belong into it.
@@ -1526,7 +1541,7 @@ C-c C-c asks for the verdict and submits it with %d draft(s)"
   (fate/review-more-context t))
 
 (defun fate/review-toggle-resolved ()
-  "Resolve the review thread at point, or unresolve it."
+  "Resolve the review thread at point and fold it, or undo that."
   (interactive)
   (let ((thread (fate/review--thread-at-point)))
     (when (or (not thread) (plist-get thread :draft))
@@ -1538,7 +1553,8 @@ C-c C-c asks for the verdict and submits it with %d draft(s)"
     (plist-put (seq-find (##equal (plist-get % :id) (plist-get thread :id))
                          fate-review--threads)
                :resolved (not (plist-get thread :resolved)))
-    (fate/review--update (fate/review--path thread) (plist-get thread :id))))
+    (let ((fate-review--toggled (plist-get thread :id)))
+      (fate/review--update (fate/review--path thread) (plist-get thread :id)))))
 
 (defun fate/review-toggle-viewed ()
   "Mark the file at point as viewed and fold it, or undo that.

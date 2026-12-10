@@ -113,7 +113,7 @@ Binary files /dev/null and b/pic.png differ
       (should (string-match-p "(binary file)" text))
       ;; Each thread follows the row that shows its line.
       (should (string-match-p
-               "2│b +│ +│ *\n● Thread · al · 1 comment\n[^z]*?on old b[^z]*? 3│B2 *\n✓ Resolved · bo[^z]*?✎ Draft\nyou draft, not sent\nmy draft"
+               "2│b +│ +│ *\n● Thread · al · 1 comment\n[^z]*?on old b[^z]*? 3│B2 *\n✓ Resolved · bo[^z]*?✎ Draft\n +┃ you draft, not sent\nmy draft"
                text)))
     (cl-flet ((row (re &optional right)
                 (goto-char (point-min))
@@ -975,10 +975,16 @@ line 12
       (should (equal (car frv-test--requests) '(resolve "T1" t)))
       (should (plist-get (fate/review--thread-at-point) :resolved))
       (should (looking-at "✓ Resolved"))
+      (should (oref (magit-current-section) hidden))
       (should-error (fate/review-next-thread) :type 'user-error)
       (fate/review-toggle-resolved)
       (should (equal (car frv-test--requests) '(resolve "T1" nil)))
-      (should (looking-at "● Thread")))
+      (should (looking-at "● Thread"))
+      (should-not (oref (magit-current-section) hidden))
+      ;; A folded body does not indent the row below it: redisplay takes
+      ;; the prefix of a line from its first character, hidden or not.
+      (should-not (get-text-property (oref (magit-current-section) content)
+                                     'line-prefix)))
     ;; The new side is the real file, since this worktree has the head
     ;; checked out; the old side is a blob of the merge base.
     (frv-test--goto "│(setq more 3)" t)
