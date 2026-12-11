@@ -458,6 +458,8 @@ a forge: requests end up in `frv-test--requests'."
                           :base-ref "main" :head-ref "topic"
                           :base-rev (magit-rev-parse "HEAD~1")
                           :head-rev (magit-rev-parse "HEAD")))
+           ;; As Forge keeps them; unset, they are read from its database.
+           (oset pullreq review-requests '(("1" "bo" "Bo") ("2" "di" nil)))
            (cl-letf (((symbol-function 'forge-get-repository)
                       (lambda (&rest _) repo))
                      ((symbol-function 'forge-get-worktree) (lambda (_) dir))
@@ -497,7 +499,10 @@ a forge: requests end up in `frv-test--requests'."
   "Comments are drafts until submitted, and survive reopening."
   (skip-unless frv-test--usable)
   (frv-test--with-review
-    (should (string-match-p "#7 A change" (buffer-string)))
+    (should (string-prefix-p "Description · 1 line\nThe description.\n\n"
+                             (buffer-string)))
+    (should (string-match-p "#7 A change · al · topic → main"
+                            (fate/review--tab-line)))
     (should (string-match-p "● Thread · al · 1 comment" (buffer-string)))
     ;; A comment on the right column is about the new line.
     (frv-test--goto "│(setq more 3)" t)
@@ -510,7 +515,7 @@ a forge: requests end up in `frv-test--requests'."
       (should (equal (plist-get draft :suggestion) "(setq more 3)")))
     (should-not frv-test--requests)
     (should (plist-get (fate/review--thread-at-point) :draft))
-    (should (string-match-p "✎ 1 draft to submit" (buffer-string)))
+    (should (string-match-p "✎ 1 to submit" (fate/review--header-line)))
     ;; On the draft, the same key edits it.
     (fate/review-comment)
     (should (equal (with-current-buffer (frv-test--post-buffer)
@@ -735,7 +740,8 @@ line 12
                  (lambda (id) (and (equal id "P") pullreq))))
         (setq review (call-interactively #'fate/review))))
     (should (string-match-p "#7 A change"
-                            (with-current-buffer review (buffer-string))))))
+                            (with-current-buffer review
+                              (fate/review--tab-line))))))
 
 (ert-deftest frv-test-upload-github ()
   "On Github an image is attached, with the token kept off the command line."
@@ -831,11 +837,11 @@ pull-request as it is now, so that is what is shown once they are here."
           ;; Forge last pulled before the second commit was pushed.
           (oset pullreq head-rev base)
           (fate/review-refresh)
-          (should (string-match-p "fetching threads…" (buffer-string)))
+          (should (string-match-p "fetching threads…" (fate/review--header-line)))
           (should-not (string-match-p "(setq more 3)" (buffer-string)))
           (funcall answer head)
           (should (equal (oref pullreq head-rev) head))
-          (should-not (string-match-p "fetching threads" (buffer-string)))
+          (should-not (string-match-p "fetching threads" (fate/review--header-line)))
           (should (string-match-p
                    "(setq more 3) *\n +┃ ● Thread · al · 1 comment\n +┃ al [^\n]*\n +┃ hm"
                    (buffer-string)))
@@ -847,7 +853,7 @@ pull-request as it is now, so that is what is shown once they are here."
               (setq asked late)
               (funcall answer head)
               (setq asked current)))
-          (should (string-match-p "fetching threads…" (buffer-string)))
+          (should (string-match-p "fetching threads…" (fate/review--header-line)))
           ;; What was never fetched cannot be shown.
           (should (string-match-p
                    "#7 is at dddddddd"
@@ -863,12 +869,12 @@ pull-request as it is now, so that is what is shown once they are here."
                      (funcall (plist-get asked :errorback)
                               '(error http 502) nil nil nil)
                      said)))
-          (should-not (string-match-p "fetching threads" (buffer-string)))
+          (should-not (string-match-p "fetching threads" (fate/review--header-line)))
           (should (string-match-p "● Thread · al · 1 comment"
                                   (buffer-string))))))))
 
 (ert-deftest frv-test-header-line ()
-  "The header line names the file in view and says how the review stands."
+  "The tab line says how the review stands, the header line names the file."
   (skip-unless frv-test--usable)
   (let ((github (cl-find-method 'fate/review--status nil
                                 '(forge-github-repository t t)))
@@ -876,18 +882,35 @@ pull-request as it is now, so that is what is shown once they are here."
     (should github)
     (frv-test--with-review
       (should (string-match-p
-               "\\` #7 A change · viewed 0/2 · 1 open thread +\\? keys\\'"
+               "\\` #7 A change · al · topic → main +viewed 0/2 files · \\+3 −2\\'"
+               (fate/review--tab-line)))
+      ;; In a narrow window it is the title that gives way.
+      (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 61))
+                ((oref pullreq title) "A change of many words"))
+        (should (string-match-p "\\` #7 A change … · al · topic → main +viewed"
+                                (fate/review--tab-line))))
+      ;; Above the files, and while the heading of a file is in sight,
+      ;; the header line says how the pull-request stands.
+      (should (string-match-p
+               "\\` open · waiting on bo, di +1 open thread · \\? keys\\'"
                (fate/review--header-line (point-min))))
       (setq fate-review--status '(:ci failed :approved ("bo" "cy")))
-      (should (string-match-p
-               "\\` g.txt  2/2 · viewed 0/2 · 1 open thread · ✗ CI · ✓ bo, cy "
-               (fate/review--header-line
-                (oref (fate/review--section 'fate-review-file-section "g.txt")
-                      start))))
-      (should (eq (get-text-property
-                   (string-match "✗ CI" (fate/review--header-line (point-min)))
-                   'face (fate/review--header-line (point-min)))
-                  'error))
+      (let ((line (fate/review--header-line (point-min))))
+        (should (string-match-p
+                 "\\` open · ✗ CI · ✓ bo, cy · waiting on di +1 open thread · "
+                 line))
+        (should (eq (get-text-property (string-match "✗ CI" line) 'face line)
+                    'error)))
+      (let ((section (fate/review--section 'fate-review-file-section "g.txt")))
+        (should (string-match-p "\\` open · "
+                                (fate/review--header-line (oref section start))))
+        ;; Then the heading of that file, with what is left to do.
+        (let ((line (fate/review--header-line (oref section content))))
+          (should (string-match-p
+                   "\\` ○ M g.txt  \\+1 −1 · 2/2 +1 open thread · \\? keys\\'"
+                   line))
+          (should-not (text-property-not-all 0 (length line)
+                                             'magit-section nil line))))
       ;; Asked of the forge without waiting, each in its own words.
       (let (asked said)
         (cl-letf (((symbol-function 'ghub-query)
@@ -1172,7 +1195,7 @@ pull-request as it is now, so that is what is shown once they are here."
     (frv-test--goto "│(setq value 2)" t)
     (fate/review-toggle-viewed)
     (should (looking-at "○ M g.txt"))
-    (should (string-match-p "viewed 1 of 2" (buffer-string)))
+    (should (string-match-p "viewed 1/2" (fate/review--tab-line)))
     (let ((section (fate/review--section 'fate-review-file-section "f.el")))
       (should (oref section hidden))
       (should (string-prefix-p "✓ M f.el"
@@ -1186,7 +1209,7 @@ pull-request as it is now, so that is what is shown once they are here."
     (goto-char (oref (fate/review--section 'fate-review-file-section "f.el")
                      start))
     (fate/review-toggle-viewed)
-    (should (string-match-p "viewed 0 of 2" (buffer-string)))
+    (should (string-match-p "viewed 0/2" (fate/review--tab-line)))
     (should-not (oref (fate/review--section 'fate-review-file-section "f.el")
                       hidden))
     ;; Resolving does not fetch anything, and folds the thread.
@@ -1261,19 +1284,33 @@ pull-request as it is now, so that is what is shown once they are here."
         (should (equal-including-properties
                  (mapcar #'fate/review--delta files) alone)))
       (should (= runs 1)))
-    ;; Not before it is unfolded, and then never again.
+    ;; Its first lines once, and then never again.
     (let ((fontified 0))
       (cl-letf (((symbol-function 'fate/review--fontify)
                  (lambda (text) (incf fontified) text)))
         (oset pullreq body "A description nobody else has.")
         (fate/review--refresh)
-        (should (= fontified 0))
-        (magit-section-show (car (oref (fate/review--section 'fate-review-header)
-                                       children)))
+        (should (= fontified 1))
         (should (string-match-p "nobody else has" (buffer-string)))
         (fate/review--refresh)
         (fate/review--update "f.el")
         (should (string-match-p "nobody else has" (buffer-string)))
-        (should (= fontified 1))))))
+        (should (= fontified 1))
+        ;; Of a long one the first lines are shown, the others when asked.
+        (oset pullreq body (mapconcat (##format "para %d" %)
+                                      (number-sequence 1 10) "\n\n"))
+        (fate/review--refresh)
+        (should (string-prefix-p
+                 (concat "Description · 19 lines\npara 1\n\npara 2\n\npara 3\n"
+                         "… 14 more lines, d to read them\n\n")
+                 (buffer-string)))
+        (should (= fontified 2))
+        (goto-char (point-max))
+        (fate/review-description)
+        (should (bobp))
+        (should (= fontified 3))
+        (should (string-match-p "more lines, d to read them\npara 4\n"
+                                (buffer-string)))
+        (should (string-match-p "para 10\n\n" (buffer-string)))))))
 
 ;;; test-fate-review.el ends here
