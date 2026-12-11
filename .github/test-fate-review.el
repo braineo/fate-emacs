@@ -115,6 +115,16 @@ Binary files /dev/null and b/pic.png differ
       (should (string-match-p
                "2│b +│ +│ *\n +┃ ● Thread · al · 1 comment\n[^z]*?┃ on old b[^z]*? 3│B2 *\n +┃ ✓ Resolved · bo[^z]*?┃ ✎ Draft\n +┃ you draft, not sent\n +┃ my draft"
                text)))
+    ;; The right column begins at its column, whatever the font makes of
+    ;; the characters before it.
+    (goto-char (point-min))
+    (re-search-forward "2│b ")
+    (let ((right (text-property-any (pos-bol) (pos-eol) 'fate-review-right t)))
+      (should (equal (get-text-property (1- right) 'display)
+                     `(space :align-to
+                             (,(string-width (buffer-substring-no-properties
+                                              (pos-bol) right))
+                              . width)))))
     (cl-flet ((row (re &optional right)
                 (goto-char (point-min))
                 (re-search-forward re)
@@ -709,14 +719,40 @@ line 12
   (frv-test--with-review
     (should (eq (keymap-lookup fate-review-mode-map "M-n")
                 'fate/review-next-file))
-    ;; Lines are a key apart too, and point stays in its column.
-    (frv-test--goto "│line 12" t)
+    ;; Changes are a key apart too, and point stays in its column.
+    (frv-test--goto "│line 10" t)
     (let ((column (current-column)))
       (execute-kbd-macro (kbd "n"))
       (should (equal (cdr (fate/review--row (point))) '(new 13)))
       (should (= (current-column) column))
+      ;; Past the thread, which is not one, and into the next file,
+      ;; where a line that is gone and the one in its place are one.
+      (execute-kbd-macro (kbd "n"))
+      (should (equal (cdr (fate/review--row (point))) '(new 14)))
+      (execute-kbd-macro (kbd "n"))
+      (should (equal (fate/review--row (point) 'old)
+                     (list (fate/review--file "g.txt") 'old 1)))
+      (should-error (fate/review-next-change) :type 'user-error)
+      ;; Back to where this one begins, then to the ones before.
+      (forward-line 1)
+      (move-to-column column)
+      (execute-kbd-macro (kbd "p"))
+      (should (equal (cdr (fate/review--row (point) 'old)) '(old 1)))
+      (execute-kbd-macro (kbd "p"))
+      (should (equal (cdr (fate/review--row (point))) '(new 14)))
+      (execute-kbd-macro (kbd "p"))
+      (should (equal (cdr (fate/review--row (point))) '(new 13)))
+      (should-error (fate/review-previous-change) :type 'user-error)
+      (should (equal (cdr (fate/review--row (point))) '(new 13)))
+      ;; A short line on the way does not take point out of its column.
+      (move-to-column column)
+      (execute-kbd-macro (kbd "n n"))
+      (should (< (current-column) column))
       (execute-kbd-macro (kbd "p p"))
-      (should (equal (cdr (fate/review--row (point))) '(new 11))))
+      (move-to-column column)
+      (execute-kbd-macro (kbd "n n p p"))
+      (should (equal (cdr (fate/review--row (point))) '(new 13)))
+      (should (= (current-column) column)))
     ;; From file to file, not stopping at the thread in the first.
     (goto-char (point-min))
     (fate/review-next-file)

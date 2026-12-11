@@ -20,7 +20,7 @@
 ;;   e           ediff the file at point
 ;;   M-w         copy the region; over several lines of a diff that is the
 ;;               code of the side point is on, without the other column
-;;   n p         next and previous line
+;;   n p         next and previous change, as in Ediff
 ;;   M-n M-p     next and previous file
 ;;   ] [         next and previous thread that still needs attention
 ;;   SPC DEL     scroll
@@ -347,14 +347,15 @@ bold cyan => dim syntax"
       (if (listp text)
           text
         (dolist (line (split-string (ansi-color-apply text) "\n"))
-          (let ((cont nil) right)
+          (let ((cont nil) pad right)
             (if (not (string-match
-                      "^\ue000 *\\([0-9]*\\)\ue001.*\\(\ue002\\) *\\([0-9]*\\)\ue003"
+                      "^\ue000 *\\([0-9]*\\)\ue001.*?\\( *\\)\ue002 *\\([0-9]*\\)\ue003"
                       line))
                 (setq row nil)
               (let ((old (string-to-number (match-string 1 line)))
                     (new (string-to-number (match-string 3 line))))
-                (setq right (match-beginning 2))
+                (setq pad (match-beginning 2))
+                (setq right (match-end 2))
                 (if (= 0 old new)
                     (setq cont t)
                   (setq row (cons (and (> old 0) old) (and (> new 0) new))))))
@@ -363,7 +364,14 @@ bold cyan => dim syntax"
                         (replace-regexp-in-string "[\ue001-\ue003]" "│" line)))
             ;; Only now, for replacing a character drops its properties.
             (when right
-              (put-text-property right (length line) 'fate-review-right t line))
+              (put-text-property right (length line) 'fate-review-right t line)
+              ;; A character the font lacks is drawn with another, as wide
+              ;; as that one likes, whatever delta and Emacs count it as.
+              ;; So what pads the left column ends where the right one is
+              ;; to begin, in columns of the font in use, scaled or not.
+              (put-text-property
+               pad right 'display
+               `(space :align-to (,(string-width line 0 right) . width)) line))
             ;; Not the blank lines around the hunks, nor the header of a
             ;; hunk that only says it begins at the beginning.
             (unless (or (string-empty-p line)
@@ -826,10 +834,10 @@ in which %s stands for the file."
   "v"       #'fate/review-toggle-viewed
   "e"       #'fate/review-ediff
   "E"       #'fate/review-ediff
-  ;; By line, for there is nothing between a file and its lines to
-  ;; move by; in Magit these move by section, here from file to file.
-  "n"       #'next-line
-  "p"       #'previous-line
+  ;; In Magit these move by section, here from file to file, and the
+  ;; former from change to change.
+  "n"       #'fate/review-next-change
+  "p"       #'fate/review-previous-change
   "M-n"     #'fate/review-next-file
   "M-p"     #'fate/review-previous-file
   "]"       #'fate/review-next-thread
@@ -1319,7 +1327,7 @@ Do not insert its diff yet if HIDE is non-nil."
           ((= 0 (hash-table-count (plist-get file :lines)))
            (insert "      (no changes to the content)\n"))
           (t
-           (let (row)
+           (let (row change)
              (cl-flet ((flush ()
                          (dolist (key (list (cons 'old (car row))
                                             (cons 'new (cdr row))))
@@ -1328,8 +1336,17 @@ Do not insert its diff yet if HIDE is non-nil."
                (pcase-dolist (`(,text ,this ,cont) (fate/review--delta file))
                  (unless cont
                    (flush)
-                   (setq row this))
-                 (insert (propertize text 'fate-review-row row) "\n"))
+                   (setq row this)
+                   ;; Context is on both sides, and the same on both.
+                   (setq change
+                         (and row
+                              (not (and (car row) (cdr row)
+                                        (eq ?\s (car (gethash
+                                                      (cons 'old (car row))
+                                                      (plist-get file :lines)))))))))
+                 (insert (propertize text 'fate-review-row row
+                                     'fate-review-change change)
+                         "\n"))
                (flush)))))
         (insert "\n")))))
 
@@ -2166,6 +2183,44 @@ A viewed file is unmarked again once a later push changes it."
   (interactive)
   (fate/review-next-file t))
 
+(defun fate/review-next-change (&optional backward)
+  "Move to the next run of lines that the pull-request changes."
+  (interactive)
+  (let ((start (point))
+        ;; Kept from change to change, as lines keep it: a short line
+        ;; on the way does not take point out of its column.
+        (column (if (memq last-command '(fate/review-next-change
+                                         fate/review-previous-change))
+                    temporary-goal-column
+                  (setq temporary-goal-column (current-column))))
+        (step (if backward -1 1))
+        (changed (lambda ()
+                   (and (get-text-property (pos-bol) 'fate-review-change)
+                        (not (invisible-p (pos-bol)))))))
+    ;; Out of the run point is in, which backward is done by one line:
+    ;; from its first to the one before, from any other into it.
+    (if backward
+        (forward-line -1)
+      (while (and (funcall changed) (not (eobp)))
+        (forward-line 1)))
+    (while (not (or (funcall changed) (if backward (bobp) (eobp))))
+      (forward-line step))
+    (unless (funcall changed)
+      (goto-char start)
+      (user-error "No more changes"))
+    ;; To the first line of the run.
+    (while (and backward
+                (not (bobp))
+                (save-excursion (forward-line -1) (funcall changed)))
+      (forward-line -1))
+    ;; On the side point was on.
+    (move-to-column column)))
+
+(defun fate/review-previous-change ()
+  "Move to the first line of this run of changed lines, or of the previous."
+  (interactive)
+  (fate/review-next-change t))
+
 (defun fate/review-next-thread (&optional backward)
   "Move to the next thread that is unresolved or has a draft."
   (interactive)
@@ -2279,6 +2334,8 @@ On a picture of a comment, marked with ▨, show that at its full size."
     ("+" "more context" fate/review-more-context)
     ("-" "less context" fate/review-less-context)]
    ["Move"
+    ("n" "next change" fate/review-next-change)
+    ("p" "previous change" fate/review-previous-change)
     ("M-n" "next file" fate/review-next-file)
     ("M-p" "previous file" fate/review-previous-file)
     ("]" "next open thread" fate/review-next-thread)
