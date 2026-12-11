@@ -43,6 +43,8 @@
 (declare-function posframe-hide "ext:posframe")
 (declare-function posframe-hidehandler-when-buffer-switch "ext:posframe")
 (declare-function pele-render-async "ext:pele")
+(declare-function markdown-ts-mode "markdown-ts-mode")
+(defvar markdown-ts-hide-markup)
 
 (defcustom fate/review-github-image-repo nil
   "\"OWNER/NAME\" of a repository to commit pasted images to, or nil.
@@ -289,30 +291,58 @@ Their :generated becomes t, `no', or nil if nothing is said."
   "Return the diff of FILE rendered side by side, as (TEXT ROW CONT) lines.
 ROW is (OLD . NEW), the numbers of the lines shown on that screen line,
 and CONT is non-nil if it merely continues the previous screen line."
-  (with-memoization (gethash (plist-get file :path) fate-review--rendered)
-    (let ((coding-system-for-read 'utf-8)
-          (coding-system-for-write 'utf-8)
-          (width fate-review--width)
-          row lines)
-      (with-temp-buffer
-        (insert (plist-get file :patch))
-        (fate/review--tame-patch)
-        ;; Private use characters delimit the line numbers, since anything
-        ;; else can also appear in the code, and the user's delta
-        ;; configuration can change everything that is not given here.
-        (unless (eq 0 (call-process-region
-                       nil nil "delta" t t nil
-                       "--side-by-side" "--line-numbers" "--paging=never"
-                       "--true-color=always" "--file-style=omit"
-                       "--hunk-header-decoration-style=none"
-                       "--wrap-max-lines=unlimited"
-                       "--map-styles=bold purple => dim syntax, \
+  (let ((rendered fate-review--rendered)
+        (path (plist-get file :path))
+        (coding-system-for-read 'utf-8)
+        (coding-system-for-write 'utf-8)
+        (width fate-review--width)
+        (room 1000))
+    (unless (gethash path rendered)
+      ;; Delta takes longer to start than to render a file, so the files
+      ;; that are shown after this one go with it, as many as do not
+      ;; make it wait: about a thousand lines.
+      (let ((files (cons file
+                         (seq-take-while
+                          (##>= (decf room (hash-table-count
+                                            (plist-get % :lines)))
+                                0)
+                          (seq-remove
+                           (##or (gethash (plist-get % :path) rendered)
+                                 (fate/review--viewed-p %)
+                                 (fate/review--fold-reason %)
+                                 (= 0 (hash-table-count (plist-get % :lines))))
+                           (cdr (memq file fate-review--files)))))))
+        (with-temp-buffer
+          ;; Private use characters end each file and delimit the line
+          ;; numbers, since anything else can also appear in the code,
+          ;; and the user's delta configuration can change everything
+          ;; that is not given here.
+          (dolist (file files)
+            (insert (plist-get file :patch))
+            (insert (if (bolp) "" "\n") "\ue004\n"))
+          (fate/review--tame-patch)
+          (unless (eq 0 (call-process-region
+                         nil nil "delta" t t nil
+                         "--side-by-side" "--line-numbers" "--paging=never"
+                         "--true-color=always" "--file-style=omit"
+                         "--hunk-header-decoration-style=none"
+                         "--wrap-max-lines=unlimited"
+                         "--map-styles=bold purple => dim syntax, \
 bold cyan => dim syntax"
-                       (format "--width=%d" width)
-                       "--line-numbers-left-format=\ue000{nm:>5}\ue001"
-                       "--line-numbers-right-format=\ue002{np:>5}\ue003"))
-          (error "Cannot render diff: %s" (string-trim (buffer-string))))
-        (dolist (line (split-string (ansi-color-apply (buffer-string)) "\n"))
+                         (format "--width=%d" width)
+                         "--line-numbers-left-format=\ue000{nm:>5}\ue001"
+                         "--line-numbers-right-format=\ue002{np:>5}\ue003"))
+            (error "Cannot render diff: %s" (string-trim (buffer-string))))
+          (cl-mapc (##puthash (plist-get %1 :path) %2 rendered)
+                   files
+                   (split-string (buffer-string) "^\ue004\n")))))
+    ;; What delta said about a file is only made lines of once that file
+    ;; is shown, for that takes its time as well.
+    (let ((text (gethash path rendered))
+          row lines)
+      (if (listp text)
+          text
+        (dolist (line (split-string (ansi-color-apply text) "\n"))
           (let ((cont nil) right)
             (if (not (string-match
                       "^\ue000 *\\([0-9]*\\)\ue001.*\\(\ue002\\) *\\([0-9]*\\)\ue003"
@@ -335,8 +365,8 @@ bold cyan => dim syntax"
             (unless (or (string-empty-p line)
                         (and (not row) (not lines)
                              (string-match-p "\\`• 1: *\\'" line)))
-              (push (list line row cont) lines)))))
-      (nreverse lines))))
+              (push (list line row cont) lines))))
+        (puthash path (nreverse lines) rendered)))))
 
 ;;; API
 
@@ -866,8 +896,7 @@ a file, or a thread that was just resolved or unresolved."
 (defun fate/review--item-file (item)
   "Return the file ITEM can be shown in, at its line, if any."
   (and-let* ((line (plist-get item :line))
-             (file (seq-find (##equal (plist-get % :path) (plist-get item :path))
-                             fate-review--files))
+             (file (fate/review--file (plist-get item :path)))
              (_(gethash (cons (plist-get item :side) line)
                         (plist-get file :lines))))
     file))
@@ -1046,36 +1075,79 @@ If it is not here yet it is fetched or drawn, without waiting."
                fate-review--media)))
   (gethash what fate-review--media))
 
+(defun fate/review--fontify (body)
+  "Return the markdown BODY fontified, with its markup hidden.
+By `markdown-ts-mode' where that works, which takes a tenth of the
+time for a long description, and else the way Forge does it."
+  (condition-case nil
+      (with-current-buffer (get-buffer-create " *fate-review-markdown*")
+        ;; One buffer for all there is to fontify: in a new one the mode
+        ;; compiles its queries again, which takes longer than a comment.
+        (unless (derived-mode-p 'markdown-ts-mode)
+          (require 'markdown-ts-mode)
+          ;; Without them the mode would offer to install them.
+          (unless (seq-every-p #'treesit-language-available-p
+                               '(markdown markdown-inline))
+            (error "No grammar"))
+          (delay-mode-hooks (markdown-ts-mode))
+          (setq-local markdown-ts-hide-markup t))
+        (erase-buffer)
+        (insert body)
+        (font-lock-ensure)
+        (let ((text (buffer-string))
+              (pos 0)
+              next)
+          ;; As Forge does: `face' does not last where font-lock is on.
+          (while (< pos (length text))
+            (setq next (next-single-property-change pos 'face text
+                                                    (length text)))
+            (put-text-property pos next 'font-lock-face
+                               (get-text-property pos 'face text) text)
+            (setq pos next))
+          ;; Its links are buttons, which would take RET from the review.
+          (remove-list-of-text-properties
+           0 (length text) '(face button category action help-echo) text)
+          text))
+    (error (forge--fontify-markdown body))))
+
+(defvar fate-review--markdown (make-hash-table :test #'equal)
+  "What `fate/review--markdown' returned, by what it was called with.")
+
 (defun fate/review--markdown (body width &optional repo)
   "Return the markdown BODY as it is shown, no wider than WIDTH.
 If REPO, where it is from, is given, its pictures are marked with ▨,
 for `fate/review--peek' to show them."
-  (with-temp-buffer
-    (insert (string-trim-right (forge--fontify-markdown body)))
-    (goto-char (point-min))
-    ;; The line of a fence is hidden with its end, which here would put
-    ;; the first line of the code behind the indentation of its own.
-    (while (search-forward "\n" nil t)
-      (remove-text-properties (1- (point)) (point) '(invisible nil)))
-    (goto-char (point-min))
-    ;; What they are is read from BODY, which nothing has filled.
-    (pcase-dolist (`(,kind ,what)
-                   (and repo (display-graphic-p) (fate/review--media body)))
-      (when (and (if (eq kind 'image)
-                     (re-search-forward
-                      (concat "\\(?:!\\[[^]]*\\](\\|<img[^>]*?\\)?"
-                              (regexp-quote what))
-                      nil t)
-                   (re-search-forward "^```mermaid\\(?:.*\n\\)*?```" nil t))
-                 (save-match-data
-                   (fate/review--picture-wanted repo kind what)))
-        (put-text-property (match-beginning 0) (match-end 0)
-                           'fate-review-picture what)
-        (save-excursion
-          (goto-char (match-beginning 0))
-          (insert (propertize "▨ " 'font-lock-face 'shadow
-                              'fate-review-picture what)))))
-    (fate/review--wrap (buffer-string) width)))
+  ;; Fontifying a long description takes a second, and the header it is
+  ;; in is drawn again after every comment.
+  ;; ponytail: never emptied; evict by age if a session ever gets too big.
+  (with-memoization (gethash (list body width (and repo t))
+                             fate-review--markdown)
+    (with-temp-buffer
+      (insert (string-trim-right (fate/review--fontify body)))
+      (goto-char (point-min))
+      ;; The line of a fence is hidden with its end, which here would put
+      ;; the first line of the code behind the indentation of its own.
+      (while (search-forward "\n" nil t)
+        (remove-text-properties (1- (point)) (point) '(invisible nil)))
+      (goto-char (point-min))
+      ;; What they are is read from BODY, which nothing has filled.
+      (pcase-dolist (`(,kind ,what)
+                     (and repo (display-graphic-p) (fate/review--media body)))
+        (when (and (if (eq kind 'image)
+                       (re-search-forward
+                        (concat "\\(?:!\\[[^]]*\\](\\|<img[^>]*?\\)?"
+                                (regexp-quote what))
+                        nil t)
+                     (re-search-forward "^```mermaid\\(?:.*\n\\)*?```" nil t))
+                   (save-match-data
+                     (fate/review--picture-wanted repo kind what)))
+          (put-text-property (match-beginning 0) (match-end 0)
+                             'fate-review-picture what)
+          (save-excursion
+            (goto-char (match-beginning 0))
+            (insert (propertize "▨ " 'font-lock-face 'shadow
+                                'fate-review-picture what)))))
+      (fate/review--wrap (buffer-string) width))))
 
 (defun fate/review--insert-comment (author note body width &optional repo)
   "Insert the comment BODY by AUTHOR, with NOTE, no wider than WIDTH.
@@ -1302,9 +1374,11 @@ Do not insert its diff yet if HIDE is non-nil."
                   (_(not (string-blank-p body))))
         (magit-insert-section (fate-review-description nil t)
           (magit-insert-heading "Description")
-          (insert (fate/review--markdown body (or fate-review--width 80)
-                                         (forge-get-repository pullreq))
-                  "\n")))
+          ;; Folded, and not fontified until it is looked at.
+          (magit-insert-section-body
+            (insert (fate/review--markdown body (or fate-review--width 80)
+                                           (forge-get-repository pullreq))
+                    "\n"))))
       (insert "\n"))))
 
 (defun fate/review--section (type &optional value)
@@ -1517,8 +1591,8 @@ Until then the diff can be read, which is all some reviews need."
                  ;; The first file is shown right away, whatever its size.
                  (later (and (not fold)
                              ;; What was rendered before costs nothing.
-                             (not (gethash (plist-get file :path)
-                                           fate-review--rendered))
+                             (not (consp (gethash (plist-get file :path)
+                                                  fate-review--rendered)))
                              (prog1 (<= budget 0)
                                (decf budget (hash-table-count
                                              (plist-get file :lines))))
@@ -1598,11 +1672,7 @@ big the pull-request is.  Without PATH refresh the whole buffer."
            (fate/review--insert-file (fate/review--file path) items hidden))))
       (fate/review--goto where))
     (when id
-      (magit-map-sections
-       (lambda (thread)
-         (when (and (fate-review-thread-section-p thread)
-                    (equal (plist-get (oref thread value) :id) id))
-           (fate/review--goto-thread thread)))))))
+      (fate/review--goto (list nil id)))))
 
 (defun fate/review--path (item)
   "Return the path of the file ITEM, a thread or draft, is shown in."

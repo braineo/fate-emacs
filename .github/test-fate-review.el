@@ -959,7 +959,7 @@ pull-request as it is now, so that is what is shown once they are here."
       (should-not (fate/review--image-request
                    gitlab "https://evil.example/uploads/0123abcd/a.png"))
       ;; Markup is hidden, the end of its line is not.
-      (cl-letf (((symbol-function 'forge--fontify-markdown)
+      (cl-letf (((symbol-function 'fate/review--fontify)
                  (lambda (text) (propertize text 'invisible t))))
         (let ((text (fate/review--markdown "```\ncode" 40)))
           (should (get-text-property 0 'invisible text))
@@ -967,7 +967,7 @@ pull-request as it is now, so that is what is shown once they are here."
       ;; What nobody is asked for is not marked.  The rest is marked
       ;; where it is written, and fetched once.
       (cl-letf (((symbol-function 'display-graphic-p) #'always)
-                ((symbol-function 'forge--fontify-markdown) #'identity))
+                ((symbol-function 'fate/review--fontify) #'identity))
         (should (equal (fate/review--markdown
                         "a ![x](https://evil.example/a.png) b" 40 github)
                        "a ![x](https://evil.example/a.png) b"))
@@ -1223,5 +1223,57 @@ pull-request as it is now, so that is what is shown once they are here."
     (should-not buffer-file-name)
     (should (equal (buffer-substring (pos-bol) (pos-eol)) "(setq value 1)"))
     (should (= (line-number-at-pos) 13))))
+
+;; Where the grammars are missing only the fallback is tested (CI).
+(ert-deftest frv-test-fontify ()
+  "Markup is hidden but kept, links take no keys, and Forge is the fallback."
+  (skip-unless frv-test--usable)
+  (let* ((body "see **this** and [that](https://example.com/x)")
+         (text (fate/review--fontify body)))
+    (should (equal (substring-no-properties text) body))
+    (should (get-text-property 6 'font-lock-face text))
+    (should (get-text-property 4 'invisible text))
+    (should-not (get-text-property 4 'invisible (fate/review--fontify "plain")))
+    (should-not (text-property-not-all 0 (length text) 'category nil text))
+    (should-not (text-property-not-all 0 (length text) 'keymap nil text)))
+  (cl-letf (((symbol-function 'font-lock-ensure)
+             (lambda (&rest _) (error "No tree-sitter today")))
+            ((symbol-function 'forge--fontify-markdown) #'upcase))
+    (should (equal (fate/review--fontify "as forge does") "AS FORGE DOES"))))
+
+;; ponytail: timings are not tested; the script that measured them on a
+;; real merge-request is not kept, write one when this gets slow again.
+(ert-deftest frv-test-session-speed ()
+  "Files share a run of delta, and a description is fontified once."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (let* ((files fate-review--files)
+           (alone (mapcar (lambda (file)
+                            (let ((fate-review--files nil))
+                              (clrhash fate-review--rendered)
+                              (fate/review--delta file)))
+                          files))
+           (runs 0))
+      (clrhash fate-review--rendered)
+      (cl-letf* ((real (symbol-function 'call-process-region))
+                 ((symbol-function 'call-process-region)
+                  (lambda (&rest args) (incf runs) (apply real args))))
+        (should (equal-including-properties
+                 (mapcar #'fate/review--delta files) alone)))
+      (should (= runs 1)))
+    ;; Not before it is unfolded, and then never again.
+    (let ((fontified 0))
+      (cl-letf (((symbol-function 'fate/review--fontify)
+                 (lambda (text) (incf fontified) text)))
+        (oset pullreq body "A description nobody else has.")
+        (fate/review--refresh)
+        (should (= fontified 0))
+        (magit-section-show (car (oref (fate/review--section 'fate-review-header)
+                                       children)))
+        (should (string-match-p "nobody else has" (buffer-string)))
+        (fate/review--refresh)
+        (fate/review--update "f.el")
+        (should (string-match-p "nobody else has" (buffer-string)))
+        (should (= fontified 1))))))
 
 ;;; test-fate-review.el ends here
