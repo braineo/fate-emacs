@@ -41,10 +41,14 @@
 (declare-function apheleia-format-buffer "apheleia")
 
 (defun fate/oxfmt-project-p ()
-  "Non-nil if the project root has an oxfmt config."
-  (when-let* ((project (project-current)))
-    (directory-files (project-root project) nil
-                     "\\`\\(\\.oxfmtrc\\.jsonc?\\|oxfmt\\.config\\.[cm]?[jt]s\\)\\'")))
+  "Non-nil if this directory or a parent has an oxfmt config."
+  ;; Walk up instead of `project-current': projectile roots a git submodule at itself
+  (locate-dominating-file
+   default-directory
+   (lambda (dir)
+     (and (file-directory-p dir)
+          (directory-files dir nil
+                           "\\`\\(\\.oxfmtrc\\.jsonc?\\|oxfmt\\.config\\.[cm]?[jt]s\\)\\'")))))
 
 (defun fate/web-formatter ()
   "Return the apheleia formatter for the current project."
@@ -54,7 +58,7 @@
   "Enable format on save for certain extensions.
 Use oxfmt when the project root configures it, otherwise prettier."
   (when (and buffer-file-name
-             (string-match-p "\\.\\(m?jsx?\\|tsx?\\|s?css\\|less\\|vue\\|json\\|gql\\|graphql\\|md\\)\\'"
+             (string-match-p "\\.\\(m?jsx?\\|tsx?\\|s?css\\|less\\|vue\\|html\\|json\\|gql\\|graphql\\|md\\)\\'"
                              buffer-file-name)
              ;; Do not auto format anything inside node_modules or temp dirs
              (not (string-match-p "node_modules\\|\\`/run/\\|\\`/te?mp/" buffer-file-name)))
