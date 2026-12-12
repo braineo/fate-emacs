@@ -55,10 +55,7 @@
 ;; reference https://emacs-china.org/t/topic/25811/9
 (setq-default bidi-display-reordering 'left-to-right
               bidi-paragraph-direction 'left-to-right)
-(setq bidi-inhibit-bpa t
-      long-line-threshold 1000
-      large-hscroll-threshold 1000
-      syntax-wholeline-max 1000)
+(setq bidi-inhibit-bpa t)
 
 ;; Built-in undo/redo and case DWIM commands
 (use-package simple
