@@ -120,7 +120,7 @@
     (diff-hl-margin-mode 1)))
 
 (use-package blamer
-  :bind (("C-c i" . blamer-show-posframe-commit-info))
+  :bind (("C-c b" . blamer-show-posframe-commit-info))
   :defer t)
 
 (use-package ediff
