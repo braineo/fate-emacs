@@ -186,9 +186,9 @@
                           (with-current-buffer buf
                             (fate/json-pretty-print)))))
                     (ediff-buffers buf1 buf2)
-                    (add-hook 'ediff-quit-hook restore-fn 'local))
-                  (use-local-map buf2-map))))
-            (use-local-map buf1-map))))
+                    (add-hook 'ediff-quit-hook restore-fn 'local)))
+                (use-local-map buf2-map))))
+          (use-local-map buf1-map)))
       ;; Cleanup form: ensure buffers are deleted if something goes wrong
       (unless (and (buffer-live-p buf1) (buffer-live-p buf2))
         (funcall restore-fn)))))

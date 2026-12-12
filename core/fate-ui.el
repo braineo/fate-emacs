@@ -131,7 +131,6 @@
   (dashboard-startup-banner (expand-file-name (concat fate-directory "asset/fate-banner.png")))
   (dashboard-set-heading-icons t)
   (dashboard-set-file-icons t)
-  (dashboard-set-init-info t)
   (dashboard-projects-switch-function 'find-file)
   (dashboard-icon-type 'nerd-icons)
   (dashboard-projects-backend 'projectile)

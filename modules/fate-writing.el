@@ -57,15 +57,6 @@
 (use-package mermaid-mode
   :defer)
 
-(use-package grip-mode
-  :autoload grip-mode
-  :init
-  (with-eval-after-load 'markdown-mode
-    (bind-key "g" #'grip-mode markdown-mode-command-map))
-  :custom
-  (grip-use-mdopen t))
-
-
 (defun fate/enable-jinx ()
   "Enable jinx only for writing modes."
   (unless (member major-mode '(yaml-ts-mode toml-ts-mode nxml-mode))
