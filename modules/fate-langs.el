@@ -202,12 +202,12 @@ When FORCE is set, clone and reinstall grammar."
 
 ;; shaders
 (use-package glsl-mode
-  :mode (("/\\.glsl" . glsl-mode)))
+  :mode (("\\.glsl\\'" . glsl-mode)))
 
 ;; lua
 
 (use-package lua-mode
-  :mode (("/\\.lua" . lua-mode))
+  :mode (("\\.lua\\'" . lua-mode))
   :bind (:map lua-mode-map
          ("C-c C-l" . apheleia-format-buffer)))
 
