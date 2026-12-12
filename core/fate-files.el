@@ -27,9 +27,9 @@
 ;; revert buffers automatically when underlying files are changed externally
 (global-auto-revert-mode t)
 
-;; Do not create backup and auto save files
+;; Auto-save to var/auto-save/ instead of #file# next to the file, so repos stay clean
+(no-littering-theme-backups)
 (setopt make-backup-files nil ; stop creating backup~ files
-        auto-save-default nil ; stop creating #autosave# files
         create-lockfiles nil) ; stop creating .#interlock files
 
 ;; remember cursor position of visited files
