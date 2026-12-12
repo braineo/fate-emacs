@@ -39,10 +39,9 @@
 
 ;; GO related env vars
 ;; (setenv "GOPATH" "/home/user/go")
-;; (setenv "GO111MODULE" "auto")
 
-;; Open from mac
-(setenv "LANG" "en_US.UTF-8")
+;; Emacs started from the macOS GUI has no LANG
+(when IS-MAC (setenv "LANG" "en_US.UTF-8"))
 ;; (set-locale-environment "en_US.UTF-8")
 
 ;;; Forge
@@ -56,5 +55,4 @@
 ;; (setq org-mem-watch-dirs '("/home/user/notes"))
 ;; (setopt org-directory "/home/user/notes")
 
-(provide 'custom)
 ;;; custom.el ends here

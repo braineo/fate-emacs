@@ -80,9 +80,8 @@
   (setopt modus-themes-to-toggle '(modus-operandi modus-vivendi)
         modus-themes-to-rotate modus-themes-items
         modus-themes-italic-constructs t
-        modus-themes-bold-constructs t
-        modus-themes-completions '((t . (bold)))
-        modus-themes-prompts '(bold))
+        ;; also makes completion matches and prompts bold
+        modus-themes-bold-constructs t)
 
   (setopt modus-themes-common-palette-overrides
     '((string green-faint)

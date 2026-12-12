@@ -234,12 +234,12 @@ If resuming, it prompts to select an existing file."
 
 
 
-  (defun fate/org-capture-code (&optional start end)
+  (defun fate/org-capture-code ()
     "Send the selected code to the active code capturing session."
     (interactive)
     (org-capture nil "cl"))
 
-  (defun fate/org-capture-code-comment (&optional start end)
+  (defun fate/org-capture-code-comment ()
     "Send the selected code (with comments) to the active code capturing session."
     (interactive)
     (org-capture nil "cf")))

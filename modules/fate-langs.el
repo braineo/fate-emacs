@@ -36,20 +36,10 @@
   ;; Built-in ts modes (c, cpp, cmake, css, bash, go, html, java, js, json,
   ;; lua, markdown, python, ruby, rust, toml, tsx, typescript, yaml, ...)
   ;; register their own pinned grammar recipes since Emacs 31.
-  ;; Only list grammars for modes that are not built in.
+  ;; Only list grammars for installed modes that are not built in.
   (dolist (source
-           '((elisp      "https://github.com/Wilfred/tree-sitter-elisp")
-             (graphql    "https://github.com/bkegley/tree-sitter-graphql")
-             (haskell    "https://github.com/tree-sitter/tree-sitter-haskell" "master" "src")
-             (kotlin     "https://github.com/fwcd/tree-sitter-kotlin")
-             (make       "https://github.com/alemuller/tree-sitter-make")
-             (mojo       "https://github.com/HerringtonDarkholme/tree-sitter-mojo")
-             (org        "https://github.com/milisims/tree-sitter-org")
-             (scala      "https://github.com/tree-sitter/tree-sitter-scala" "master" "src")
-             (sql        "https://github.com/m-novikov/tree-sitter-sql")
-             (typst      "https://github.com/uben0/tree-sitter-typst" "master" "src")
-             (vue        "https://github.com/merico-dev/tree-sitter-vue")
-             (zig        "https://github.com/GrayJack/tree-sitter-zig")))
+           '((graphql    "https://github.com/bkegley/tree-sitter-graphql")
+             (typst      "https://github.com/uben0/tree-sitter-typst" "master" "src")))
     (add-to-list 'treesit-language-source-alist source))
   :custom
   (treesit-font-lock-level 4)
