@@ -128,7 +128,6 @@ surrounded by word boundaries."
 
 
 (use-package xref
-  :ensure nil
   :custom
   (xref-search-program 'ripgrep)
   (xref-file-name-display 'project-relative))

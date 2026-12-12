@@ -84,7 +84,6 @@
          (markdown-ts-mode . pele-markdown-mode)))
 
 (use-package org
-  :ensure nil
   ;; A lambda in :hook doesn't imply deferral; without this org loads at startup.
   :defer t
   :hook ((org-mode . (lambda () (setq-local fill-column 120)))
