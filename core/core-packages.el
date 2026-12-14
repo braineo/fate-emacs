@@ -35,6 +35,14 @@
         use-package-vc-prefer-newest t)
 (when (file-readable-p custom-file) (load custom-file))
 
+;; Built-ins with newer ELPA releases.  `:ensure' and `package-install' never
+;; replace an active built-in, `package-upgrade' does; `package-upgrade-all'
+;; keeps them current afterwards.  Runs after custom-file so the selection sticks.
+(dolist (pkg '(which-key editorconfig xref))
+  (unless (assq pkg package-alist)
+    (unless (assq pkg package-archive-contents) (package-refresh-contents))
+    (package-upgrade pkg)))
+
 ;; Only enable for benchmarking
 (use-package benchmark-init
   :disabled
@@ -54,6 +62,8 @@
 
 (use-package no-littering
   :config
+  ;; Auto-save to var/auto-save/ instead of #file# next to the file, so repos stay clean
+  (no-littering-theme-backups)
   (with-eval-after-load 'recentf
     (add-to-list 'recentf-exclude (recentf-expand-file-name no-littering-var-directory))
     (add-to-list 'recentf-exclude (recentf-expand-file-name no-littering-etc-directory))))

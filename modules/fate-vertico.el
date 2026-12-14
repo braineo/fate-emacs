@@ -259,7 +259,8 @@ targets."
             embark-isearch-highlight-indicator))
 
     (defun embark-hide-which-key-indicator (fn &rest args)
-      "Hide the which-key indicator immediately when using the completing-read prompter."
+      "Hide the which-key indicator when using the completing-read prompter.
+FN is the prompter, called with ARGS."
       (which-key--hide-popup-ignore-command)
       (let ((embark-indicators
              (remq #'embark-which-key-indicator embark-indicators)))

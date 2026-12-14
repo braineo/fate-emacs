@@ -24,28 +24,8 @@
 
 ;;; Code:
 
-(require 'hideshow)
 (eval-when-compile
   (require 'fate-misc))
-
-(defun fate/python-hideshow-forward-sexp-function (arg)
-  "Python specific `forward-sexp' function for `hs-minor-mode'.
-Argument ARG is ignored."
-  arg  ; Shut up, byte compiler.
-  (python-nav-end-of-block))
-
-(defun fate/python-setup-hs-mode ()
-  "Replace `hs-special-modes-alist' for `python-mode'."
-  (let
-    ((python-mode-hs-info
-       '(python-mode
-          "\\s-*\\_<\\(?:def\\|class\\|if\\|elif\\|else\\|for\\|try\\|except\\|with\\)\\_>" "" "#"
-          fate/python-hideshow-forward-sexp-function
-          nil)))
-    (setq hs-special-modes-alist (cl-remove-if #'(lambda (x) (eq (car x) 'python-mode)) hs-special-modes-alist))
-    (add-to-list 'hs-special-modes-alist python-mode-hs-info)
-    (hs-grok-mode-type)))
-
 
 (defun fate/ruff-make-args ()
   "Construct args with BEG and END position for ruff."
@@ -66,7 +46,6 @@ Argument ARG is ignored."
   (apply #'call-process "ruff" nil (get-buffer-create "*ruff-output*") nil (fate/ruff-make-args)))
 
 (use-package python
-  :functions python-nav-end-of-block
   :custom
   ;; Disable readline based native completion
   (python-shell-completion-native-enable nil)
@@ -84,10 +63,7 @@ Argument ARG is ignored."
   (:map python-mode-map
    ("C-c C-l" . fate/ruff-fmt)
    :map python-ts-mode-map
-   ("C-c C-l" . fate/ruff-fmt))
-  :hook
-  ;; Fallback folding when tree-sitter is unavailable and `python-mode' is used
-  (python-mode . fate/python-setup-hs-mode))
+   ("C-c C-l" . fate/ruff-fmt)))
 
 
 (provide 'fate-python)

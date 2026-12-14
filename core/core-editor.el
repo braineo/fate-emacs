@@ -37,8 +37,7 @@
 ;; indentation width -- eg. c-basic-offset: use that to adjust your
 ;; personal indentation width, while maintaining the style (and
 ;; meaning) of any files you load.
-(setopt indent-tabs-mode nil   ;; don't use tabs to indent
-        tab-width 8            ;; but maintain correct appearance
+(setopt indent-tabs-mode nil   ;; don't use tabs to indent; `tab-width' stays at its default 8
         ;; Newline at end of file
         require-final-newline t)
 
@@ -55,10 +54,7 @@
 ;; reference https://emacs-china.org/t/topic/25811/9
 (setq-default bidi-display-reordering 'left-to-right
               bidi-paragraph-direction 'left-to-right)
-(setq bidi-inhibit-bpa t
-      long-line-threshold 1000
-      large-hscroll-threshold 1000
-      syntax-wholeline-max 1000)
+(setq bidi-inhibit-bpa t)
 
 ;; Built-in undo/redo and case DWIM commands
 (use-package simple
@@ -345,7 +341,6 @@ more information."
    ([remap kill-whole-line] . crux-kill-whole-line)))
 
 (use-package editorconfig
-  :ensure nil
   :config
   (editorconfig-mode t))
 

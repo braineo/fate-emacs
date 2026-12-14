@@ -39,9 +39,8 @@
 
 ;; GO related env vars
 ;; (setenv "GOPATH" "/home/user/go")
-;; (setenv "GO111MODULE" "auto")
 
-;; Open from mac
+
 (setenv "LANG" "en_US.UTF-8")
 ;; (set-locale-environment "en_US.UTF-8")
 

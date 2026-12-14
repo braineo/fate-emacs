@@ -31,7 +31,7 @@
 
 
 (use-package docker-compose-mode
-  :mode "docker-compose.*\.yml\\'")
+  :mode "/\\(?:docker-\\)?compose[^/]*\\.ya?ml\\'")
 
 (use-package docker
   :bind ("C-c d" . docker))

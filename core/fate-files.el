@@ -27,9 +27,7 @@
 ;; revert buffers automatically when underlying files are changed externally
 (global-auto-revert-mode t)
 
-;; Do not create backup and auto save files
 (setopt make-backup-files nil ; stop creating backup~ files
-        auto-save-default nil ; stop creating #autosave# files
         create-lockfiles nil) ; stop creating .#interlock files
 
 ;; remember cursor position of visited files

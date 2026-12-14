@@ -80,9 +80,8 @@
   (setopt modus-themes-to-toggle '(modus-operandi modus-vivendi)
         modus-themes-to-rotate modus-themes-items
         modus-themes-italic-constructs t
-        modus-themes-bold-constructs t
-        modus-themes-completions '((t . (bold)))
-        modus-themes-prompts '(bold))
+        ;; also makes completion matches and prompts bold
+        modus-themes-bold-constructs t)
 
   (setopt modus-themes-common-palette-overrides
     '((string green-faint)
@@ -131,7 +130,6 @@
   (dashboard-startup-banner (expand-file-name (concat fate-directory "asset/fate-banner.png")))
   (dashboard-set-heading-icons t)
   (dashboard-set-file-icons t)
-  (dashboard-set-init-info t)
   (dashboard-projects-switch-function 'find-file)
   (dashboard-icon-type 'nerd-icons)
   (dashboard-projects-backend 'projectile)
@@ -249,7 +247,6 @@
 
 ;; Which Key
 (use-package which-key
-  :ensure nil
   :hook
   (after-init . which-key-mode)
   :custom
