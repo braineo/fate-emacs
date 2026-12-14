@@ -483,27 +483,37 @@ Call DONE with each draft once it cannot be lost anymore.")
       (fate/review--post repo pullreq reply)
       (funcall done reply))))
 
+(defun fate/review--gitlab-note (pullreq note)
+  "Create the draft NOTE of PULLREQ, trying again once on a server error.
+Gitlab now and then fails one of several notes made in a row, and
+the same note goes through when sent again."
+  (let ((resource "/projects/:project/merge_requests/:number/draft_notes"))
+    (condition-case err
+        (forge--rest pullreq "POST" resource note)
+      (ghub-http-error
+       (if (eq (nth 1 err) 500)
+           (forge--rest pullreq "POST" resource note)
+         (signal (car err) (cdr err)))))))
+
 (cl-defmethod fate/review--submit ((_ forge-gitlab-repository)
                                    pullreq drafts verdict body done)
-  ;; shortcut: draft notes created before a failure stay on the server
-  ;; and are published by the next attempt; delete them once it happens.
+  ;; A draft note on the server is not lost: if a later step fails, the
+  ;; next attempt publishes it along with the rest, so it is done now.
   (dolist (draft drafts)
-    (forge--rest pullreq "POST"
-      "/projects/:project/merge_requests/:number/draft_notes"
-      `((note . ,(plist-get draft :body))
-        ,@(if-let* ((id (plist-get draft :reply-id)))
-              `((in_reply_to_discussion_id . ,id))
-            `((position . ,(fate/review--gitlab-position pullreq draft)))))))
+    (fate/review--gitlab-note
+     pullreq
+     `((note . ,(plist-get draft :body))
+       ,@(if-let* ((id (plist-get draft :reply-id)))
+             `((in_reply_to_discussion_id . ,id))
+           `((position . ,(fate/review--gitlab-position pullreq draft))))))
+    (funcall done draft))
   (unless (string-empty-p body)
-    (forge--rest pullreq "POST"
-      "/projects/:project/merge_requests/:number/draft_notes"
-      `((note . ,body))))
+    (fate/review--gitlab-note pullreq `((note . ,body))))
   (when (or drafts (not (string-empty-p body)) (eq verdict ?r))
     ;; A Gitlab that cannot request changes marks it reviewed instead.
     (forge--rest pullreq "POST"
       "/projects/:project/merge_requests/:number/draft_notes/bulk_publish"
       (and (eq verdict ?r) '((reviewer_state . "requested_changes")))))
-  (mapc done drafts)
   (when (eq verdict ?a)
     (forge--rest pullreq "POST"
       "/projects/:project/merge_requests/:number/approve")))

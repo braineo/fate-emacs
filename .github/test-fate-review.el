@@ -1196,6 +1196,42 @@ pull-request as it is now, so that is what is shown once they are here."
                        ("POST" ,(concat notes "/bulk_publish")
                         ((reviewer_state . "requested_changes")))))))))
 
+(ert-deftest frv-test-session-gitlab-error ()
+  "A draft note Gitlab took is submitted; a server error is tried again once."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (kill-buffer review)
+    (setq repo (forge-gitlab-repository
+                :id "R" :owner "o" :name "n"
+                :apihost "gitlab.com/api/v4" :githost "gitlab.com"))
+    (setq review (fate/review pullreq))
+    (set-buffer review)
+    (dolist (remark '("one" "two" "three"))
+      (frv-test--goto "│(setq more 3)" t)
+      (fate/review-comment)
+      (frv-test--write remark)
+      (set-buffer review))
+    (let ((fails '(("one" . 1) ("two" . 2))))
+      (cl-letf (((symbol-function 'forge--rest)
+                 (lambda (_obj method resource &optional params &rest _)
+                   (push (list method resource params) frv-test--requests)
+                   (let ((fail (assoc (alist-get 'note params) fails)))
+                     (when (and fail (> (cdr fail) 0))
+                       (cl-decf (cdr fail))
+                       (signal 'ghub-http-error (list 500 "Internal" "u" nil))))))
+                ((symbol-function 'read-multiple-choice)
+                 (lambda (_prompt choices &rest _) (assq ?c choices))))
+        (fate/review-submit)
+        (should-error (frv-test--write "") :type 'ghub-http-error)))
+    (set-buffer review)
+    ;; "one" went through when tried again, "two" failed twice.
+    (should (equal (mapcar (##plist-get % :body)
+                           (plist-get fate-review--store :drafts))
+                   '("two" "three")))
+    (should (equal (mapcar (##alist-get 'note (nth 2 %))
+                           (reverse frv-test--requests))
+                   '("one" "one" "two" "two")))))
+
 (ert-deftest frv-test-session-resize ()
   "The diffs are rendered again for a window that changed its width."
   (skip-unless frv-test--usable)
