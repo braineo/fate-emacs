@@ -62,6 +62,8 @@
 
 (use-package no-littering
   :config
+  ;; Auto-save to var/auto-save/ instead of #file# next to the file, so repos stay clean
+  (no-littering-theme-backups)
   (with-eval-after-load 'recentf
     (add-to-list 'recentf-exclude (recentf-expand-file-name no-littering-var-directory))
     (add-to-list 'recentf-exclude (recentf-expand-file-name no-littering-etc-directory))))
