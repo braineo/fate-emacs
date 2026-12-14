@@ -34,6 +34,18 @@
   :config
   (setq forge-alist (append forge-alist fate/forge-alist))
 
+  ;; A draft that has no git directory to go to is named "HOST_OWNER-NAME_
+  ;; FILE", which two repositories can share when there is a "-" or "_" in
+  ;; their names, and a Gitlab OWNER of nested groups, "a/b/c", splits
+  ;; across directories in the middle of it.  Use HOST/OWNER/NAME/FILE:
+  ;; no name has a "/" of its own.
+  (define-advice forge--post-expand-file-name (:around (fn file repo) nest)
+    (if (oref repo worktree)
+        (funcall fn file repo)
+      (expand-file-name (with-slots (githost owner name) repo
+                          (file-name-concat githost owner name file))
+                        forge-post-fallback-directory)))
+
   (defun fate/forge-topic-user-completion-at-point()
     ;; Grab the bounds before calling into forge: `forge-get-repository'
     ;; runs git and regexps of its own, clobbering the match data.
