@@ -94,7 +94,9 @@ file whose diff is turned off with -diff, the older way to say it."
 (defvar-local fate-review--fetch t
   "Non-nil if the threads are to be fetched: t, or the fetch under way.")
 (defvar-local fate-review--files nil "The files of the diff, as plists.")
-(defvar-local fate-review--store nil "Plist of local :drafts and :viewed.")
+(defvar-local fate-review--store nil
+  "Plist of local :drafts and :viewed, and :orphans, notes to delete.")
+(defvar-local fate-review--sending 0 "Number of drafts being sent to the forge.")
 (defvar-local fate-review--width nil "Width the diffs were rendered at.")
 (defvar-local fate-review--rendered nil "Hash table of rendered diffs.")
 (defvar-local fate-review--where nil "What point was on before a refresh.")
@@ -483,36 +485,104 @@ Call DONE with each draft once it cannot be lost anymore.")
       (fate/review--post repo pullreq reply)
       (funcall done reply))))
 
-(defun fate/review--gitlab-note (pullreq note)
-  "Create the draft NOTE of PULLREQ, trying again once on a server error.
+(defconst fate/review--gitlab-notes
+  "/projects/:project/merge_requests/:number/draft_notes")
+
+(defun fate/review--gitlab-note (pullreq draft)
+  "Return the parameters of a draft note of PULLREQ for DRAFT."
+  `((note . ,(plist-get draft :body))
+    ,@(if-let* ((id (plist-get draft :reply-id)))
+          `((in_reply_to_discussion_id . ,id))
+        `((position . ,(fate/review--gitlab-position pullreq draft))))))
+
+(defun fate/review--gitlab-send (pullreq method resource params)
+  "Send PARAMS to RESOURCE of PULLREQ, trying again once on a server error.
 Gitlab now and then fails one of several notes made in a row, and
 the same note goes through when sent again."
-  (let ((resource "/projects/:project/merge_requests/:number/draft_notes"))
-    (condition-case err
-        (forge--rest pullreq "POST" resource note)
-      (ghub-http-error
-       (if (eq (nth 1 err) 500)
-           (forge--rest pullreq "POST" resource note)
-         (signal (car err) (cdr err)))))))
+  (condition-case err
+      (forge--rest pullreq method resource params)
+    (ghub-http-error
+     (if (eq (nth 1 err) 500)
+         (forge--rest pullreq method resource params)
+       (signal (car err) (cdr err))))))
+
+(cl-defgeneric fate/review--send-draft (_repo _pullreq _review _draft)
+  "Start sending DRAFT of REVIEW to the forge, to wait there unpublished.
+Do not wait for it: if it cannot be sent, submitting sends it."
+  nil)
+
+(cl-defmethod fate/review--send-draft ((_ forge-gitlab-repository)
+                                       pullreq review draft)
+  ;; As Gitlab's own page does on "Add to review", so that submitting
+  ;; is one request instead of one per draft.  :note-id is the draft
+  ;; note, :sent the body it has.
+  (let ((id (plist-get draft :note-id))
+        (body (plist-get draft :body)))
+    (with-current-buffer review
+      (cl-incf fate-review--sending))
+    (forge--rest pullreq (if id "PUT" "POST")
+      (if id (format "%s/%s" fate/review--gitlab-notes id)
+        fate/review--gitlab-notes)
+      (if id `((note . ,body)) (fate/review--gitlab-note pullreq draft))
+      :errorback (lambda (&rest _) (fate/review--draft-sent review nil))
+      :callback
+      (lambda (value &rest _)
+        (let ((note (or id (alist-get 'id value))))
+          ;; Deleted, submitted or uploaded twice in the meantime.
+          (unless (fate/review--draft-sent review draft note body)
+            (fate/review--forget-note pullreq review note)))))))
+
+(defun fate/review--draft-sent (review draft &optional note body)
+  "Note that the forge has NOTE with BODY for DRAFT of REVIEW.
+Return nil if DRAFT is not there anymore, or has another note."
+  (when (buffer-live-p review)
+    (with-current-buffer review
+      (cl-decf fate-review--sending)
+      (when-let* ((note)
+                  (current (seq-find (##equal (plist-get % :id)
+                                              (plist-get draft :id))
+                                     (plist-get fate-review--store :drafts)))
+                  (_(memq (plist-get current :note-id) (list nil note))))
+        (fate/review--set-draft
+         (plist-put (plist-put (copy-sequence current) :note-id note)
+                    :sent body))
+        t))))
+
+(defun fate/review--forget-note (pullreq review note)
+  "Delete the unpublished NOTE of PULLREQ, or else before REVIEW is submitted."
+  (forge--rest pullreq "DELETE" (format "%s/%s" fate/review--gitlab-notes note)
+    nil
+    :callback #'ignore
+    :errorback
+    (lambda (&rest _)
+      (when (buffer-live-p review)
+        (with-current-buffer review
+          (setq fate-review--store
+                (plist-put fate-review--store :orphans
+                           (cons note (plist-get fate-review--store
+                                                 :orphans))))
+          (fate/review--write-store))))))
 
 (cl-defmethod fate/review--submit ((_ forge-gitlab-repository)
                                    pullreq drafts verdict body done)
   ;; A draft note on the server is not lost: if a later step fails, the
   ;; next attempt publishes it along with the rest, so it is done now.
   (dolist (draft drafts)
-    (fate/review--gitlab-note
-     pullreq
-     `((note . ,(plist-get draft :body))
-       ,@(if-let* ((id (plist-get draft :reply-id)))
-             `((in_reply_to_discussion_id . ,id))
-           `((position . ,(fate/review--gitlab-position pullreq draft))))))
+    (let ((id (plist-get draft :note-id)))
+      (cond ((not id)
+             (fate/review--gitlab-send pullreq "POST" fate/review--gitlab-notes
+                                       (fate/review--gitlab-note pullreq draft)))
+            ((not (equal (plist-get draft :sent) (plist-get draft :body)))
+             (fate/review--gitlab-send
+              pullreq "PUT" (format "%s/%s" fate/review--gitlab-notes id)
+              `((note . ,(plist-get draft :body)))))))
     (funcall done draft))
   (unless (string-empty-p body)
-    (fate/review--gitlab-note pullreq `((note . ,body))))
+    (fate/review--gitlab-send pullreq "POST" fate/review--gitlab-notes
+                              `((note . ,body))))
   (when (or drafts (not (string-empty-p body)) (eq verdict ?r))
     ;; A Gitlab that cannot request changes marks it reviewed instead.
-    (forge--rest pullreq "POST"
-      "/projects/:project/merge_requests/:number/draft_notes/bulk_publish"
+    (forge--rest pullreq "POST" (concat fate/review--gitlab-notes "/bulk_publish")
       (and (eq verdict ?r) '((reviewer_state . "requested_changes")))))
   (when (eq verdict ?a)
     (forge--rest pullreq "POST"
@@ -2028,11 +2098,14 @@ line at point or on the lines in the region, on the side point is on."
         ;; Saved first, so that it survives a failure to post.
         (with-current-buffer review
           (fate/review--set-draft draft))
-        (when now
+        (if (not now)
+            (fate/review--send-draft repo pullreq review draft)
           (fate/review--post repo pullreq draft)
           (with-current-buffer review
             (fate/review--set-draft draft t)
-            (setq fate-review--fetch t)))))
+            (setq fate-review--fetch t))
+          (when-let* ((note (plist-get draft :note-id)))
+            (fate/review--forget-note pullreq review note)))))
     (delete-file buffer-file-name)
     (magit-mode-bury-buffer 'kill)
     (forge--maybe-restore-winconf winconf)
@@ -2053,6 +2126,8 @@ line at point or on the lines in the region, on the side point is on."
                     (user-error "No draft at point"))))
     (when (y-or-n-p "Delete this draft? ")
       (fate/review--set-draft draft t)
+      (when-let* ((note (plist-get draft :note-id)))
+        (fate/review--forget-note forge-buffer-topic (current-buffer) note))
       (fate/review--update (fate/review--path draft)
                            ;; Stay on the thread of a reply.
                            (plist-get draft :thread))
@@ -2088,6 +2163,25 @@ C-c C-c submits it as a comment with %d draft(s)")
            (length (plist-get fate-review--store :drafts)))))
 
 (defun fate/review--publish (repo pullreq review body)
+  (with-current-buffer review
+    ;; A draft still on its way would be sent a second time.
+    (with-timeout (30 (user-error "Drafts are still being uploaded, \
+submit again later"))
+      (while (> fate-review--sending 0)
+        (accept-process-output nil 0.1)))
+    ;; Notes of deleted drafts that could not be deleted then: else they
+    ;; would be published too.
+    (while-let ((note (car (plist-get fate-review--store :orphans))))
+      (condition-case err
+          (forge--rest pullreq "DELETE"
+            (format "%s/%s" fate/review--gitlab-notes note))
+        (ghub-http-error                ;gone already is as good
+         (unless (eq (nth 1 err) 404)
+           (signal (car err) (cdr err)))))
+      (setq fate-review--store
+            (plist-put fate-review--store :orphans
+                       (cdr (plist-get fate-review--store :orphans))))
+      (fate/review--write-store)))
   (let* ((drafts (buffer-local-value 'fate-review--store review))
          (drafts (plist-get drafts :drafts))
          (verdicts (fate/review--verdicts repo pullreq))

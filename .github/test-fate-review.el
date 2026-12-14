@@ -481,9 +481,18 @@ a forge: requests end up in `frv-test--requests'."
                      ((symbol-function 'closql-reload) #'identity)
                      ((symbol-function 'ghub--username) (lambda (&rest _) "me"))
                      ((symbol-function 'forge--rest)
-                      (lambda (_obj method resource &optional params &rest _)
-                        (push (list method resource params) frv-test--requests)
-                        nil))
+                      (cl-function
+                       (lambda (_obj method resource &optional params
+                                     &key callback &allow-other-keys)
+                         (push (list method resource params)
+                               frv-test--requests)
+                         ;; A new draft note is numbered by the request.
+                         (let ((value (and (equal method "POST")
+                                           (string-suffix-p "draft_notes"
+                                                            resource)
+                                           `((id . ,(length
+                                                     frv-test--requests))))))
+                           (if callback (funcall callback value) value)))))
                      ((symbol-function 'fate/review--status) #'ignore)
                      ((symbol-function 'fate/review--threads)
                       (lambda (_repo _pullreq then _fail)
@@ -1124,7 +1133,10 @@ pull-request as it is now, so that is what is shown once they are here."
     (fate/review-comment)
     (frv-test--write "a reply")
     (set-buffer review)
-    (should-not frv-test--requests)
+    ;; Each draft went up on saving, as on Gitlab's page.
+    (should (equal (mapcar (##plist-get % :note-id)
+                           (plist-get fate-review--store :drafts))
+                   '(1 2 3)))
     (fate/review-submit)
     (cl-letf (((symbol-function 'read-multiple-choice)
                (lambda (_prompt choices &rest _)
@@ -1197,7 +1209,7 @@ pull-request as it is now, so that is what is shown once they are here."
                         ((reviewer_state . "requested_changes")))))))))
 
 (ert-deftest frv-test-session-gitlab-error ()
-  "A draft note Gitlab took is submitted; a server error is tried again once."
+  "Drafts written offline are sent on submitting; a server error once more."
   (skip-unless frv-test--usable)
   (frv-test--with-review
     (kill-buffer review)
@@ -1206,21 +1218,29 @@ pull-request as it is now, so that is what is shown once they are here."
                 :apihost "gitlab.com/api/v4" :githost "gitlab.com"))
     (setq review (fate/review pullreq))
     (set-buffer review)
-    (dolist (remark '("one" "two" "three"))
-      (frv-test--goto "│(setq more 3)" t)
-      (fate/review-comment)
-      (frv-test--write remark)
-      (set-buffer review))
     (let ((fails '(("one" . 1) ("two" . 2))))
       (cl-letf (((symbol-function 'forge--rest)
-                 (lambda (_obj method resource &optional params &rest _)
-                   (push (list method resource params) frv-test--requests)
-                   (let ((fail (assoc (alist-get 'note params) fails)))
-                     (when (and fail (> (cdr fail) 0))
-                       (cl-decf (cdr fail))
-                       (signal 'ghub-http-error (list 500 "Internal" "u" nil))))))
+                 (cl-function
+                  (lambda (_obj method resource &optional params
+                                &key errorback &allow-other-keys)
+                    (if errorback
+                        (funcall errorback '(error "offline")) ;no network
+                      (push (list method resource params) frv-test--requests)
+                      (let ((fail (assoc (alist-get 'note params) fails)))
+                        (when (and fail (> (cdr fail) 0))
+                          (cl-decf (cdr fail))
+                          (signal 'ghub-http-error
+                                  (list 500 "Internal" "u" nil))))))))
                 ((symbol-function 'read-multiple-choice)
                  (lambda (_prompt choices &rest _) (assq ?c choices))))
+        (dolist (remark '("one" "two" "three"))
+          (frv-test--goto "│(setq more 3)" t)
+          (fate/review-comment)
+          (frv-test--write remark)
+          (set-buffer review))
+        (should (= fate-review--sending 0))
+        (should-not (seq-some (##plist-get % :note-id)
+                              (plist-get fate-review--store :drafts)))
         (fate/review-submit)
         (should-error (frv-test--write "") :type 'ghub-http-error)))
     (set-buffer review)
@@ -1231,6 +1251,54 @@ pull-request as it is now, so that is what is shown once they are here."
     (should (equal (mapcar (##alist-get 'note (nth 2 %))
                            (reverse frv-test--requests))
                    '("one" "one" "two" "two")))))
+
+(ert-deftest frv-test-session-gitlab-upload ()
+  "An uploaded draft is changed and deleted on Gitlab along with it."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (kill-buffer review)
+    (setq repo (forge-gitlab-repository
+                :id "R" :owner "o" :name "n"
+                :apihost "gitlab.com/api/v4" :githost "gitlab.com"))
+    (setq review (fate/review pullreq))
+    (set-buffer review)
+    (let ((notes "/projects/:project/merge_requests/:number/draft_notes"))
+      (dolist (remark '("first" "second"))
+        (frv-test--goto "│(setq more 3)" t)
+        (fate/review-comment)
+        (frv-test--write remark)
+        (set-buffer review))
+      (frv-test--goto "first")
+      (fate/review-comment)
+      (frv-test--write "first, better")
+      (set-buffer review)
+      (should (equal (car frv-test--requests)
+                     `("PUT" ,(concat notes "/1") ((note . "first, better")))))
+      (frv-test--goto "second")
+      ;; Deleting it on Gitlab fails: it is deleted before submitting.
+      (cl-letf* ((rest (symbol-function 'forge--rest))
+                 ((symbol-function 'forge--rest)
+                  (cl-function
+                   (lambda (obj method resource &optional params
+                                &rest keys &key errorback &allow-other-keys)
+                     (if (and errorback (equal method "DELETE"))
+                         (funcall errorback '(error "offline"))
+                       (apply rest obj method resource params keys)))))
+                 ((symbol-function 'y-or-n-p) #'always))
+        (fate/review-delete-draft))
+      (should (equal (plist-get fate-review--store :orphans) '(2)))
+      (setq frv-test--requests nil)
+      (fate/review-submit)
+      (cl-letf (((symbol-function 'read-multiple-choice)
+                 (lambda (_prompt choices &rest _) (assq ?c choices))))
+        (frv-test--write ""))
+      (set-buffer review)
+      (should-not (plist-get fate-review--store :orphans))
+      (should-not (plist-get fate-review--store :drafts))
+      ;; The draft that is left was sent as it is now: no request for it.
+      (should (equal (mapcar (##take 2 %) (reverse frv-test--requests))
+                     `(("DELETE" ,(concat notes "/2"))
+                       ("POST" ,(concat notes "/bulk_publish"))))))))
 
 (ert-deftest frv-test-session-resize ()
   "The diffs are rendered again for a window that changed its width."
