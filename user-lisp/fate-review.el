@@ -333,6 +333,10 @@ and CONT is non-nil if it merely continues the previous screen line."
                          "--true-color=always" "--file-style=omit"
                          "--hunk-header-decoration-style=none"
                          "--wrap-max-lines=unlimited"
+                         ;; A wrapped line goes on below, unmarked, as
+                         ;; text does on a page.
+                         "--wrap-left-symbol= " "--wrap-right-symbol= "
+                         "--wrap-right-prefix-symbol= "
                          "--map-styles=bold purple => dim syntax, \
 bold cyan => dim syntax"
                          (format "--width=%d" width)
@@ -361,10 +365,15 @@ bold cyan => dim syntax"
                 (if (= 0 old new)
                     (setq cont t)
                   (setq row (cons (and (> old 0) old) (and (> new 0) new))))))
-            (setq line (string-replace
-                        "\ue000" " "
-                        (replace-regexp-in-string "[\ue001-\ue003]" "│" line)))
-            ;; Only now, for replacing a character drops its properties.
+            ;; No rules between the numbers and the code, nor between the
+            ;; columns: the backgrounds and the gutter part them.
+            (let ((ends (list (string-search "\ue001" line)
+                              (string-search "\ue003" line))))
+              (setq line (replace-regexp-in-string "[\ue000-\ue003]" " " line))
+              ;; Only now, for replacing a character drops its properties.
+              (dolist (end ends)
+                (when end
+                  (put-text-property end (1+ end) 'fate-review-code t line))))
             (when right
               (put-text-property right (length line) 'fate-review-right t line)
               ;; A character the font lacks is drawn with another, as wide
@@ -1270,6 +1279,32 @@ indented like the thread instead of like itself."
         (forward-line))
       (buffer-string))))
 
+(defface fate-review-thread
+  '((t :inherit magit-diff-context-highlight :extend t))
+  "Face of the background of a thread, which sets it apart from the code."
+  :group 'faces)
+
+(defun fate/review--card (beg end)
+  "Lay the background of a thread under the lines from BEG to END.
+From its rule on, to the edge of the window, not under its indentation."
+  (save-excursion
+    (goto-char beg)
+    (while (< (point) end)
+      (let ((pos (max (pos-bol)
+                      (- (next-single-property-change
+                          (pos-bol) 'fate-review-indent nil (pos-eol))
+                         2)))
+            (eol (min end (1+ (pos-eol)))))
+        ;; `font-lock-face', since a `face' would hide that of the text.
+        (while (< pos eol)
+          (let ((next (next-single-property-change pos 'font-lock-face nil eol)))
+            (put-text-property
+             pos next 'font-lock-face
+             (append (ensure-list (get-text-property pos 'font-lock-face))
+                     '(fate-review-thread)))
+            (setq pos next)))
+        (goto-char eol)))))
+
 (defun fate/review--goto-thread (section)
   "Move point to the thread SECTION, past its indentation."
   (goto-char (oref section start))
@@ -1292,10 +1327,12 @@ indented like the thread instead of like itself."
                        (+ 6 (/ fate-review--width 2))
                      6)
                    ?\s)
-                  (propertize "┃ " 'font-lock-face (if (or draft reply)
-                                                       'warning
-                                                     'shadow))))
-         (width (max 20 (- (or fate-review--width 80) (length prefix) 1))))
+                  (propertize "┃ " 'font-lock-face
+                              (cond ((or draft reply) 'warning)
+                                    (resolved 'shadow)
+                                    ('magit-section-heading)))))
+         (width (max 20 (- (or fate-review--width 80) (length prefix) 1)))
+         (beg (point)))
     (magit-insert-section (fate-review-thread-section
                            thread (and resolved (not reply)))
       (magit-insert-heading
@@ -1347,7 +1384,8 @@ indented like the thread instead of like itself."
              body width repo))
           (when-let* ((mine (or reply (and draft thread))))
             (fate/review--insert-comment "you" unsent (plist-get mine :body)
-                                         width repo))))))))
+                                         width repo))))))
+    (fate/review--card beg (point))))
 
 (defun fate/review--insert-file (file items hide)
   "Insert FILE as a section, with those of ITEMS that belong into it.
@@ -1948,8 +1986,10 @@ numbers, so there it is the whole lines of the side point is on."
                                 (goto-char (if (eq side 'old)
                                                (pos-bol)
                                              (1+ right)))
-                                (and (search-forward "│" (pos-eol) t)
-                                     (point))))
+                                (when-let* ((gutter (text-property-any
+                                                     (point) (pos-eol)
+                                                     'fate-review-code t)))
+                                  (1+ gutter))))
                         ;; On the right up to the edge of the window,
                         ;; which takes the newline.
                         (ov (make-overlay code (if (eq side 'old)
