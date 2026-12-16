@@ -372,7 +372,9 @@ than to read a file."
         (plist-get file :texts))))
 
 (defun fate/review--blobs (objects)
-  "Return the contents of OBJECTS, each REV:PATH or nil, nil if missing."
+  "Return the contents of OBJECTS, each REV:PATH or nil, nil if missing.
+They are decoded as visiting PATH would: its coding cookie, or the
+encoding its bytes are detected to be in."
   (with-temp-buffer
     (set-buffer-multibyte nil)
     (insert (encode-coding-string
@@ -382,16 +384,28 @@ than to read a file."
       (call-process-region (point-min) (point-max) magit-git-executable
                            t t nil "cat-file" "--batch"))
     (goto-char (point-min))
-    (mapcar (lambda (_)
+    (mapcar (lambda (object)
               (if (looking-at "[0-9a-f]+ blob \\([0-9]+\\)\n")
                   (let ((beg (match-end 0))
                         (size (string-to-number (match-string 1))))
                     (goto-char (+ beg size 1))
-                    (decode-coding-string (buffer-substring beg (+ beg size))
-                                          'utf-8))
+                    (fate/review--decode
+                     (buffer-substring beg (+ beg size))
+                     (substring object (1+ (string-search ":" object)))))
                 (forward-line)
                 nil))
             objects)))
+
+(defun fate/review--decode (bytes path)
+  "Return BYTES decoded as visiting PATH would, in a buffer of its own."
+  (with-temp-buffer
+    (insert bytes)
+    (condition-case nil
+        (decode-coding-inserted-region (point-min) (point-max) path)
+      ;; A rule for PATH that knows only files, as po-mode's, which
+      ;; takes (FILENAME . BUFFER) for one: the bytes tell then.
+      (error (decode-coding-region (point-min) (point-max) 'undecided)))
+    (buffer-substring-no-properties (point-min) (point-max))))
 
 (defun fate/review--compare (file &optional texts)
   "Return the hunks of FILE as codediff sees them, of TEXTS if given.
