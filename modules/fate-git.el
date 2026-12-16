@@ -95,6 +95,16 @@
                            fate/forge-user-reference-setup
                            fate/review-image-setup) "exclude flyspell since jinx is running."))
 
+(use-package codediff
+  ;; VS Code's diff, which `fate/review-toggle-renderer' (L) in a review
+  ;; lays the diffs out with.  Its Rust module is built on installing.
+  :preface
+  (require 'package-vc)
+  (add-to-list 'package-vc-allow-build-commands 'codediff)
+  :vc (:url "https://github.com/roife/codediff"
+       :shell-command "cargo build --manifest-path native/Cargo.toml --release --locked")
+  :defer t)
+
 (use-package git-modes
   :defer t)
 

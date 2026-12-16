@@ -1456,3 +1456,48 @@ pull-request as it is now, so that is what is shown once they are here."
         (should (string-match-p "para 10\n\n" (buffer-string)))))))
 
 ;;; test-fate-review.el ends here
+
+(ert-deftest frv-test-codediff ()
+  "Codediff pairs lines as VS Code does, wraps at words, shows git's lines."
+  (skip-unless (and frv-test--usable (require 'codediff-core nil t)
+                    (ignore-errors (codediff--load) t)))
+  (let* ((lines (make-hash-table :test #'equal))
+         (file (list :path "x.txt" :lines lines))
+         (old "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\n")
+         (new (concat "a\nB\nc\nd\ne\nf\ng\nh\ni\nj\nk\n"
+                      "lots of words that do not fit in a column\n"))
+         (fate/review-context 2)
+         (texts (lambda (hunks)
+                  (mapcar (##mapcar (pcase-lambda (`(,o ,n ,c ,ot ,nt))
+                                      (list o n c (and ot (substring-no-properties ot))
+                                            (and nt (substring-no-properties nt))))
+                                    %)
+                          hunks))))
+    ;; A change, the lines around it; the line added at the end, but
+    ;; not the empty one codediff sees after it.
+    (should (equal (funcall texts (fate/review--compare file (list old new)))
+                   '(((0 0 nil "a" "a") (1 1 t "b" "B") (2 2 nil "c" "c")
+                      (3 3 nil "d" "d"))
+                     ((9 9 nil "j" "j") (10 10 nil "k" "k")
+                      (nil 11 t nil "lots of words that do not fit in a column")))))
+    ;; And what git shows, which can be commented on.
+    (puthash '(old . 7) '(?\s 7 7 "g") lines)
+    (let* ((hunks (fate/review--compare file (list old new)))
+           (rows (fate/review--lay-out hunks 60))
+           (text (##substring-no-properties (car %))))
+      (should (equal (mapcar #'car (mapcar #'car hunks)) '(0 6 9)))
+      ;; Each hunk after the first is introduced by where it begins.
+      (should (equal (mapcar text (seq-remove #'cadr rows)) '("      ⋯ 7" "      ⋯ 10")))
+      ;; Both sides on one line, the new one at the middle.
+      (should (equal (nth 1 (nth 1 rows)) '(2 . 2)))
+      (should (string-match-p "\\`     2 b +2 B *\\'" (funcall text (nth 1 rows))))
+      (should (= (next-single-property-change 0 'fate-review-right (car (nth 1 rows)))
+                 (length "     2 b ")))
+      ;; A long line goes on below, at a word.
+      (pcase-let ((`(,first ,second) (last rows 2)))
+        (should (equal (cdr first) '((nil . 12) nil)))
+        (should (equal (cdr second) '((nil . 12) t)))
+        (should (string-match-p "  12 lots of words that do\\'"
+                                (string-trim-right (funcall text first))))
+        (should (string-match-p "\\`  +not fit in a column\\'"
+                                (string-trim-right (funcall text second))))))))
