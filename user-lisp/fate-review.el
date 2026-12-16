@@ -116,6 +116,11 @@ Such a line is shown all the same, and can be commented on."
   "Face of a line git found moved, from or to anywhere in the diff."
   :group 'forge)
 
+(defface fate-review-hunk
+  '((t :inherit magit-diff-hunk-heading :extend t))
+  "Face of the line that begins a hunk, as laid out by codediff."
+  :group 'forge)
+
 (defface fate-review-removed-refine
   '((((background dark)) :background "#6e2b2b")
     (t :background "#ffc4c4"))
@@ -453,8 +458,16 @@ bold cyan => dim syntax"
 See `fate/review--delta'; `fate/review-renderer' says which lays it out."
   (if (eq fate/review-renderer 'codediff)
       (with-memoization (gethash (plist-get file :path) fate-review--rendered)
-        (fate/review--lay-out (fate/review--compared file) fate-review--width
-                              (plist-get file :headers)))
+        (fate/review--lay-out
+         (fate/review--compared file) fate-review--width
+         ;; In the colors of the code they are lines of.
+         (and-let* ((headers (plist-get file :headers)))
+           (cl-mapcar #'cons
+                      (mapcar #'car headers)
+                      (fate/review--fontify-code
+                       (mapconcat #'cdr headers "\n")
+                       (fate/review--mode (plist-get file :path))
+                       (list (cons 0 (length headers))) nil nil)))))
     (fate/review--delta file)))
 
 (defun fate/review--compared (file)
@@ -779,17 +792,16 @@ HEADERS are those of git's hunks, see `fate/review--parse-diff'."
           (unless (and (memq o '(0 nil)) (memq n '(0 nil)) (not result))
             (let* ((line (1+ (or n o)))
                    ;; What git names the hunk this one begins in by.
-                   (name (cdr (seq-find (##<= (car %) line) headers))))
-              (push (list (concat "      "
-                                  (propertize (format "⋯ %d" line)
-                                              'font-lock-face 'shadow)
-                                  (and name
-                                       (concat (propertize " · " 'font-lock-face
-                                                           'shadow)
-                                               (truncate-string-to-width
-                                                name (- width 20)))))
-                          nil nil)
-                    result))))
+                   (name (cdr (seq-find (##<= (car %) line) headers)))
+                   ;; A band across, the name where the code begins.
+                   (text (concat (propertize "     ⋯ " 'font-lock-face 'shadow)
+                                 (and name (copy-sequence
+                                            (truncate-string-to-width
+                                             name (- width 8))))
+                                 (propertize " " 'display
+                                             `(space :align-to ,width)))))
+              (fate/review--add-face 0 (length text) 'fate-review-hunk text)
+              (push (list text nil nil) result))))
         (pcase-dolist (`(,o ,n ,changed ,old ,new ,moved) hunk)
           (let* ((left (and o (pieces old (nth 0 rooms))))
                  (right (and n (pieces new (nth 1 rooms))))
