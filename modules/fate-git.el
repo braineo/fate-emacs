@@ -97,12 +97,9 @@
 
 (use-package codediff
   ;; VS Code's diff, which reviews (fate/review) lay the diffs out with.
-  ;; Its Rust module is built on installing.
-  :preface
-  (require 'package-vc)
-  (add-to-list 'package-vc-allow-build-commands 'codediff)
-  :vc (:url "https://github.com/roife/codediff"
-       :shell-command "cargo build --manifest-path native/Cargo.toml --release --locked")
+  ;; Our fork: it compares any text, and downloads its prebuilt module
+  ;; at first use (M-x codediff-download-module).
+  :vc (:url "https://github.com/braineo/codediff")
   :defer t)
 
 (use-package git-modes

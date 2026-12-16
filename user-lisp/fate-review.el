@@ -417,7 +417,13 @@ Shown are the changes, the lines around them, and every line of git's
 diff, for only those can be commented on."
   (require 'codediff-core)
   (pcase-let* ((`(,old ,new) (or texts (fate/review--texts file)))
-               (`(,changes ,old ,new) (fate/review--codediff old new))
+               (changes (append (plist-get
+                                 (codediff-compute
+                                  old new (list :ignore_trim
+                                                (and fate/review-ignore-whitespace
+                                                     t)))
+                                 :changes)
+                                nil))
                (rows (fate/review--align changes old new))
                (count (length rows))
                (lines (plist-get file :lines))
@@ -476,25 +482,6 @@ diff, for only those can be commented on."
                                                              moved))))))
                     hunk)))
          names name-lines hunks)))))
-
-(defun fate/review--codediff (old new)
-  "Return the changes from OLD to NEW as codediff finds them, and the texts.
-It takes only Unicode, so bytes that are not UTF-8 are replaced if any."
-  (cl-flet ((changes (old new)
-              (append (plist-get (codediff-compute
-                                  old new (list :ignore_trim
-                                                (and fate/review-ignore-whitespace
-                                                     t)))
-                                 :changes)
-                      nil)))
-    (condition-case nil
-        (list (changes old new) old new)
-      (error
-       (let ((old (replace-regexp-in-string "[\x3fff80-\x3fffff]" "\ufffd"
-                                            old t t))
-             (new (replace-regexp-in-string "[\x3fff80-\x3fffff]" "\ufffd"
-                                            new t t)))
-         (list (changes old new) old new))))))
 
 (defun fate/review--name-lines (text starts names)
   "Return the line of TEXT each of NAMES is, as git finds it, or nil.
@@ -621,14 +608,14 @@ SPANS are (FROM . TO) zero-based lines, the others are nil.  INNER are
         (erase-buffer)
         (insert text))
       ;; Codediff counts in UTF-16, where a character past the Basic
-      ;; Multilingual Plane takes two.
+      ;; Multilingual Plane takes two, and a raw byte, one U+FFFD.
       (goto-char (point-min))
       (setq unit (if (progn (skip-chars-forward "\u0000-\uFFFF") (eobp))
                      #'identity
                    (let ((table (make-hash-table)) (u 0))
                      (dotimes (i (length text))
                        (puthash u i table)
-                       (incf u (if (> (aref text i) #xFFFF) 2 1)))
+                       (incf u (if (<= #x10000 (aref text i) #x10FFFF) 2 1)))
                      (puthash u (length text) table)
                      (##gethash % table 0))))
       (pcase-dolist (`(,from . ,to) spans)
@@ -2248,7 +2235,7 @@ pull-request is.  Without PATH refresh the whole buffer."
    (list (or (forge-current-pullreq)
              (forge-get-pullreq (forge-read-pullreq "Review pull-request")))))
   (unless (ignore-errors (require 'codediff-core) (codediff--load) t)
-    (user-error "Reviewing needs codediff, see https://github.com/roife/codediff"))
+    (user-error "Reviewing needs codediff, see https://github.com/braineo/codediff"))
   (let* ((repo (forge-get-repository pullreq))
          (default-directory (or (forge-get-worktree repo)
                                 (user-error "No local clone of %s"
