@@ -152,7 +152,9 @@ Such a line is shown all the same, and can be commented on."
 (defun fate/review--parse-diff (text)
   "Parse the patch TEXT into a list of file plists.
 Keys are :path, :old-path, :status, :blob, :binary, :submodule, :added,
-:removed, :patch and :lines.  The latter maps (SIDE . LINE), SIDE being `old' or
+:removed, :patch, :headers and :lines.  :headers maps the new line a hunk
+begins at to the line git names it by, the function it is in, if any,
+the last first.  :lines maps (SIDE . LINE), SIDE being `old' or
 `new', to (TYPE OLD NEW TEXT).  TYPE is ?+, ?- or ?\\s.  OLD and NEW are
 the line counters on reaching that line, so only one of them is the
 line's own number unless it is a context line; Gitlab needs both."
@@ -160,7 +162,7 @@ line's own number unless it is a context line; Gitlab needs both."
    (lambda (patch)
      (let ((lines (make-hash-table :test #'equal))
            (added 0) (removed 0) (status "M")
-           old new path old-path blob binary submodule)
+           old new path old-path blob binary submodule headers)
        (with-temp-buffer
          (insert "diff --git " patch)
          (goto-char (point-min))
@@ -185,9 +187,12 @@ line's own number unless it is a context line; Gitlab needs both."
              ((looking-at "\\+\\+\\+ b/\\(.*?\\)\t?$") (setq path (match-string 1))))
            (forward-line))
          (while (not (eobp))
-           (if (looking-at "@@ -\\([0-9]+\\)\\(?:,[0-9]+\\)? \\+\\([0-9]+\\)")
-               (setq old (string-to-number (match-string 1))
-                     new (string-to-number (match-string 2)))
+           (if (looking-at "@@ -\\([0-9]+\\)\\(?:,[0-9]+\\)? \\+\\([0-9]+\\)\\(?:,[0-9]+\\)? @@ ?\\(.*\\)")
+               (progn
+                 (setq old (string-to-number (match-string 1))
+                       new (string-to-number (match-string 2)))
+                 (unless (string-empty-p (match-string 3))
+                   (push (cons new (match-string 3)) headers)))
              (when-let* ((type (car (memq (char-after) '(?+ ?- ?\s))))
                          (entry (list type old new
                                       (buffer-substring (1+ (point))
@@ -210,7 +215,8 @@ line's own number unless it is a context line; Gitlab needs both."
        (list :path path :old-path old-path :status status :blob blob
              :binary binary :submodule submodule
              :added added :removed removed
-             :patch (concat "diff --git " patch) :lines lines)))
+             :patch (concat "diff --git " patch) :lines lines
+             :headers headers)))
    (cdr (split-string text "^diff --git "))))
 
 (cl-defgeneric fate/review--fill-revs (_repo _pullreq)
@@ -441,7 +447,8 @@ bold cyan => dim syntax"
 See `fate/review--delta'; `fate/review-renderer' says which lays it out."
   (if (eq fate/review-renderer 'codediff)
       (with-memoization (gethash (plist-get file :path) fate-review--rendered)
-        (fate/review--lay-out (fate/review--compared file) fate-review--width))
+        (fate/review--lay-out (fate/review--compared file) fate-review--width
+                              (plist-get file :headers)))
     (fate/review--delta file)))
 
 (defun fate/review--compared (file)
@@ -645,8 +652,9 @@ SPANS are (FROM . TO) zero-based lines, the others are nil.  INNER are
           (forward-line))))
     lines))
 
-(defun fate/review--lay-out (hunks width)
-  "Lay HUNKS out side by side in WIDTH columns, as (TEXT ROW CONT) lines."
+(defun fate/review--lay-out (hunks width &optional headers)
+  "Lay HUNKS out side by side in WIDTH columns, as (TEXT ROW CONT) lines.
+HEADERS are those of git's hunks, see `fate/review--parse-diff'."
   (let* ((half (/ width 2))
          (rooms (list (- half 8) (- width half 8)))
          (result nil))
@@ -676,10 +684,19 @@ SPANS are (FROM . TO) zero-based lines, the others are nil.  INNER are
         (pcase-let ((`(,o ,n) (car hunk)))
           ;; Not before what begins at the beginning.
           (unless (and (memq o '(0 nil)) (memq n '(0 nil)) (not result))
-            (push (list (concat "      " (propertize (format "⋯ %d" (1+ (or n o)))
-                                                   'font-lock-face 'shadow))
-                        nil nil)
-                  result)))
+            (let* ((line (1+ (or n o)))
+                   ;; What git names the hunk this one begins in by.
+                   (name (cdr (seq-find (##<= (car %) line) headers))))
+              (push (list (concat "      "
+                                  (propertize (format "⋯ %d" line)
+                                              'font-lock-face 'shadow)
+                                  (and name
+                                       (concat (propertize " · " 'font-lock-face
+                                                           'shadow)
+                                               (truncate-string-to-width
+                                                name (- width 20)))))
+                          nil nil)
+                    result))))
         (pcase-dolist (`(,o ,n ,changed ,old ,new) hunk)
           (let* ((left (and o (pieces old (nth 0 rooms))))
                  (right (and n (pieces new (nth 1 rooms))))
