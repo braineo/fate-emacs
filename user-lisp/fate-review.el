@@ -110,6 +110,12 @@ Such a line is shown all the same, and can be commented on."
   "Face of an added line, as laid out by the codediff renderer."
   :group 'forge)
 
+(defface fate-review-moved
+  '((((background dark)) :background "#22283a" :extend t)
+    (t :background "#e8ecfa" :extend t))
+  "Face of a line git found moved, from or to anywhere in the diff."
+  :group 'forge)
+
 (defface fate-review-removed-refine
   '((((background dark)) :background "#6e2b2b")
     (t :background "#ffc4c4"))
@@ -520,12 +526,39 @@ diff, for only those can be commented on."
                        new mode (fate/review--spans hunks #'cadr)
                        (mapcar (##cons (aref % 2) (aref % 3)) inner)
                        'fate-review-added-refine)))
-      (mapcar (##mapcar (pcase-lambda (`(,o ,n ,changed))
-                          (list o n changed
-                                (and o (aref old-lines o))
-                                (and n (aref new-lines n))))
-                        %)
-              hunks))))
+      (let ((moved (fate/review--moved file)))
+        (mapcar (##mapcar (pcase-lambda (`(,o ,n ,changed))
+                            (list o n changed
+                                  (and o (aref old-lines o))
+                                  (and n (aref new-lines n))
+                                  (and changed
+                                       (cons (and o (gethash (cons 'old (1+ o))
+                                                             moved))
+                                             (and n (gethash (cons 'new (1+ n))
+                                                             moved))))))
+                          %)
+                hunks)))))
+
+(defun fate/review--moved (file)
+  "Return a hash table of the (SIDE . LINE)s of FILE git found moved.
+From or to anywhere in the diff: git marks them in the patch of
+`fate/review--diff' by color, which it computes for all files at once."
+  (let ((moved (make-hash-table :test #'equal)) (old 0) (new 0))
+    (dolist (line (split-string (or (plist-get file :patch) "") "\n"))
+      (when (string-match "\\`\\(\e\\[[0-9;]*m\\)?\\([-+ @]\\)" line)
+        (let ((color (match-string 1 line)))
+          (pcase (aref line (match-beginning 2))
+            (?@ (when (string-match "@@ -\\([0-9]+\\)[^+]*\\+\\([0-9]+\\)" line)
+                  (setq old (string-to-number (match-string 1 line))
+                        new (string-to-number (match-string 2 line)))))
+            (?- (when (equal color "\e[1;35m")
+                  (puthash (cons 'old old) t moved))
+                (incf old))
+            (?+ (when (equal color "\e[1;36m")
+                  (puthash (cons 'new new) t moved))
+                (incf new))
+            (_ (incf old) (incf new))))))
+    moved))
 
 (defun fate/review--align (changes old new)
   "Pair the lines of the texts OLD and NEW by codediff's CHANGES.
@@ -662,7 +695,7 @@ HEADERS are those of git's hunks, see `fate/review--parse-diff'."
                 (if (<= (string-width text) room)
                     (list text)
                   (split-string (fate/review--wrap text room) "\n")))
-              (side (number piece face first end)
+              (side (number piece face first end &optional alone)
                 (concat " "
                         (propertize (if (and number first)
                                         (format "%5d" (1+ number))
@@ -674,6 +707,26 @@ HEADERS are those of git's hunks, see `fate/review--parse-diff'."
                                       (_ 'shadow)))
                         (propertize " " 'fate-review-code t)
                         (let ((piece (copy-sequence (or piece ""))))
+                          ;; What a moved line is paired with here is
+                          ;; not what it was, and in one alone each word
+                          ;; is new, so no words are marked.
+                          (when (or alone (eq face 'fate-review-moved))
+                            (let ((pos 0))
+                              (while (< pos (length piece))
+                                (let ((next (next-single-property-change
+                                             pos 'font-lock-face piece
+                                             (length piece)))
+                                      (was (get-text-property
+                                            pos 'font-lock-face piece)))
+                                  (when (and (consp was)
+                                             (not (keywordp (car was))))
+                                    (put-text-property
+                                     pos next 'font-lock-face
+                                     (seq-difference
+                                      was '(fate-review-removed-refine
+                                            fate-review-added-refine))
+                                     piece))
+                                  (setq pos next)))))
                           (when face
                             (fate/review--add-face 0 (length piece) face piece))
                           piece)
@@ -697,19 +750,23 @@ HEADERS are those of git's hunks, see `fate/review--parse-diff'."
                                                 name (- width 20)))))
                           nil nil)
                     result))))
-        (pcase-dolist (`(,o ,n ,changed ,old ,new) hunk)
+        (pcase-dolist (`(,o ,n ,changed ,old ,new ,moved) hunk)
           (let* ((left (and o (pieces old (nth 0 rooms))))
                  (right (and n (pieces new (nth 1 rooms))))
                  (row (cons (and o (1+ o)) (and n (1+ n)))))
             (dotimes (k (max (length left) (length right)))
               (push (list (concat
                            (side o (nth k left)
-                                 (and changed o 'fate-review-removed)
-                                 (= k 0) half)
+                                 (and changed o (if (car moved)
+                                                    'fate-review-moved
+                                                  'fate-review-removed))
+                                 (= k 0) half (not n))
                            (propertize
                             (side n (nth k right)
-                                  (and changed n 'fate-review-added)
-                                  (= k 0) width)
+                                  (and changed n (if (cdr moved)
+                                                     'fate-review-moved
+                                                   'fate-review-added))
+                                  (= k 0) width (not o))
                             'fate-review-right t))
                           row (> k 0))
                     result))))))
