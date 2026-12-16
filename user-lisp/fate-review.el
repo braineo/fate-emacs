@@ -1282,8 +1282,9 @@ in which %s stands for the file."
   "v"       #'fate/review-toggle-viewed
   "e"       #'fate/review-ediff
   "E"       #'fate/review-ediff
-  ;; In Magit these move by section, here from file to file, and the
-  ;; former from change to change.
+  ;; In Magit these move by section: hunks and files.  Here n and p
+  ;; stop at each run of changed lines and file heading, M-n and M-p
+  ;; at files only.
   "n"       #'fate/review-next-change
   "p"       #'fate/review-previous-change
   "M-n"     #'fate/review-next-file
@@ -2704,7 +2705,7 @@ A viewed file is unmarked again once a later push changes it."
   (fate/review-next-file t))
 
 (defun fate/review-next-change (&optional backward)
-  "Move to the next run of lines that the pull-request changes."
+  "Move to the next run of changed lines or file heading, as Magit's n."
   (interactive)
   (let ((start (point))
         ;; Kept from change to change, as lines keep it: a short line
@@ -2716,20 +2717,27 @@ A viewed file is unmarked again once a later push changes it."
         (step (if backward -1 1))
         (changed (lambda ()
                    (and (get-text-property (pos-bol) 'fate-review-change)
-                        (not (invisible-p (pos-bol)))))))
+                        (not (invisible-p (pos-bol))))))
+        (heading (lambda ()
+                   (let ((section (magit-section-at (pos-bol))))
+                     (and (fate-review-file-section-p section)
+                          (= (oref section start) (pos-bol))))))
+        stop)
+    (setq stop (lambda () (or (funcall changed) (funcall heading))))
     ;; Out of the run point is in, which backward is done by one line:
     ;; from its first to the one before, from any other into it.
-    (if backward
-        (forward-line -1)
-      (while (and (funcall changed) (not (eobp)))
-        (forward-line 1)))
-    (while (not (or (funcall changed) (if backward (bobp) (eobp))))
+    (cond (backward (forward-line -1))
+          ((funcall heading) (forward-line 1))
+          (t (while (and (funcall changed) (not (eobp)))
+               (forward-line 1))))
+    (while (not (or (funcall stop) (if backward (bobp) (eobp))))
       (forward-line step))
-    (unless (funcall changed)
+    (unless (funcall stop)
       (goto-char start)
       (user-error "No more changes"))
     ;; To the first line of the run.
     (while (and backward
+                (funcall changed)
                 (not (bobp))
                 (save-excursion (forward-line -1) (funcall changed)))
       (forward-line -1))
@@ -2737,7 +2745,8 @@ A viewed file is unmarked again once a later push changes it."
     (move-to-column column)))
 
 (defun fate/review-previous-change ()
-  "Move to the first line of this run of changed lines, or of the previous."
+  "Move to the first line of this run of changed lines, or of the previous,
+or to a file heading, whichever comes first, as Magit's p."
   (interactive)
   (fate/review-next-change t))
 
@@ -2854,8 +2863,8 @@ On a picture of a comment, marked with ▨, show that at its full size."
     ("+" "more context" fate/review-more-context)
     ("-" "less context" fate/review-less-context)]
    ["Move"
-    ("n" "next change" fate/review-next-change)
-    ("p" "previous change" fate/review-previous-change)
+    ("n" "next change or file" fate/review-next-change)
+    ("p" "previous change or file" fate/review-previous-change)
     ("M-n" "next file" fate/review-next-file)
     ("M-p" "previous file" fate/review-previous-file)
     ("]" "next open thread" fate/review-next-thread)
