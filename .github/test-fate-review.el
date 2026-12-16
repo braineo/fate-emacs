@@ -1468,7 +1468,7 @@ pull-request as it is now, so that is what is shown once they are here."
                       "lots of words that do not fit in a column\n"))
          (fate/review-context 2)
          (texts (lambda (hunks)
-                  (mapcar (##mapcar (pcase-lambda (`(,o ,n ,c ,ot ,nt))
+                  (mapcar (##mapcar (pcase-lambda (`(,o ,n ,c ,ot ,nt . ,_))
                                       (list o n c (and ot (substring-no-properties ot))
                                             (and nt (substring-no-properties nt))))
                                     %)
@@ -1480,6 +1480,12 @@ pull-request as it is now, so that is what is shown once they are here."
                       (3 3 nil "d" "d"))
                      ((9 9 nil "j" "j") (10 10 nil "k" "k")
                       (nil 11 t nil "lots of words that do not fit in a column")))))
+    ;; Git's colors say what was moved, from another file or this one.
+    (let ((file (append (list :patch "@@ -2 +2 @@\n\e[1;35m-b\e[m\n\e[1;32m+B\e[m")
+                        file)))
+      ;; Removed b was moved, added B not.
+      (should (equal (nth 5 (nth 1 (car (fate/review--compare file (list old new)))))
+                     '(t))))
     ;; And what git shows, which can be commented on.
     (puthash '(old . 7) '(?\s 7 7 "g") lines)
     (let* ((hunks (fate/review--compare file (list old new)))
