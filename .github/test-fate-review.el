@@ -1483,11 +1483,13 @@ pull-request as it is now, so that is what is shown once they are here."
     ;; And what git shows, which can be commented on.
     (puthash '(old . 7) '(?\s 7 7 "g") lines)
     (let* ((hunks (fate/review--compare file (list old new)))
-           (rows (fate/review--lay-out hunks 60))
+           (rows (fate/review--lay-out hunks 60 '((8 . "(defun g ()"))))
            (text (##substring-no-properties (car %))))
       (should (equal (mapcar #'car (mapcar #'car hunks)) '(0 6 9)))
-      ;; Each hunk after the first is introduced by where it begins.
-      (should (equal (mapcar text (seq-remove #'cadr rows)) '("      ⋯ 7" "      ⋯ 10")))
+      ;; Each hunk after the first is introduced by where it begins, and
+      ;; by what git names the hunk of git's it is in.
+      (should (equal (mapcar text (seq-remove #'cadr rows))
+                     '("      ⋯ 7" "      ⋯ 10 · (defun g ()")))
       ;; Both sides on one line, the new one at the middle.
       (should (equal (nth 1 (nth 1 rows)) '(2 . 2)))
       (should (string-match-p "\\`     2 b +2 B *\\'" (funcall text (nth 1 rows))))
