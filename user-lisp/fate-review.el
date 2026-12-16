@@ -41,6 +41,7 @@
 (require 'ansi-color)
 
 (declare-function posframe-show "ext:posframe")
+(declare-function codediff-compute "codediff-core" (original modified &optional options))
 (declare-function posframe-hide "ext:posframe")
 (declare-function posframe-hidehandler-when-buffer-switch "ext:posframe")
 (declare-function pele-render-async "ext:pele")
@@ -81,6 +82,46 @@ file whose diff is turned off with -diff, the older way to say it."
   :type 'natnum
   :group 'forge)
 
+(defcustom fate/review-renderer 'delta
+  "What lays the diffs out side by side.
+`delta' runs delta, with the colors of its configuration.  `codediff'
+compares the files with roife's port of VS Code's diff and lays them
+out here: lines are paired as in VS Code, long lines wrap at words,
+and the code has the colors of its major mode.  That needs codediff,
+its module built."
+  :type '(choice (const delta) (const codediff))
+  :group 'forge)
+
+(defcustom fate/review-ignore-whitespace t
+  "Non-nil if the codediff renderer does not mark a change of indentation.
+Such a line is shown all the same, and can be commented on."
+  :type 'boolean
+  :group 'forge)
+
+(defface fate-review-removed
+  '((((background dark)) :background "#362020" :extend t)
+    (t :background "#ffeaea" :extend t))
+  "Face of a removed line, as laid out by the codediff renderer."
+  :group 'forge)
+
+(defface fate-review-added
+  '((((background dark)) :background "#203624" :extend t)
+    (t :background "#e6f6e6" :extend t))
+  "Face of an added line, as laid out by the codediff renderer."
+  :group 'forge)
+
+(defface fate-review-removed-refine
+  '((((background dark)) :background "#6e2b2b")
+    (t :background "#ffc4c4"))
+  "Face of the part of a removed line that changed."
+  :group 'forge)
+
+(defface fate-review-added-refine
+  '((((background dark)) :background "#2b5e33")
+    (t :background "#b8ecb8"))
+  "Face of the part of an added line that changed."
+  :group 'forge)
+
 (defvar-local fate-review--target nil
   "In a post buffer, the draft being written.")
 
@@ -99,6 +140,8 @@ file whose diff is turned off with -diff, the older way to say it."
 (defvar-local fate-review--sending 0 "Number of drafts being sent to the forge.")
 (defvar-local fate-review--width nil "Width the diffs were rendered at.")
 (defvar-local fate-review--rendered nil "Hash table of rendered diffs.")
+(defvar-local fate-review--compared nil
+  "Weak hash table from a file to what codediff said of it, at any width.")
 (defvar-local fate-review--where nil "What point was on before a refresh.")
 (defvar-local fate-review--winconf nil "Window configuration to go back to.")
 (defvar-local fate-review--pending 'unset
@@ -390,6 +433,270 @@ bold cyan => dim syntax"
                              (string-match-p "\\`• 1: *\\'" line)))
               (push (list line row cont) lines))))
         (puthash path (nreverse lines) rendered)))))
+
+;;; Codediff
+
+(defun fate/review--rows (file)
+  "Return the diff of FILE laid out side by side, as (TEXT ROW CONT) lines.
+See `fate/review--delta'; `fate/review-renderer' says which lays it out."
+  (if (eq fate/review-renderer 'codediff)
+      (with-memoization (gethash (plist-get file :path) fate-review--rendered)
+        (fate/review--lay-out (fate/review--compared file) fate-review--width))
+    (fate/review--delta file)))
+
+(defun fate/review--compared (file)
+  "Return what `fate/review--compare' says of FILE, which a resize keeps."
+  (with-memoization (gethash file (with-memoization fate-review--compared
+                                    (make-hash-table :test #'eq :weakness 'key)))
+    (fate/review--compare file)))
+
+(defun fate/review--texts (file)
+  "Return the old and the new text of FILE, as the forge compares them."
+  (let* ((pullreq forge-buffer-topic)
+         (head (oref pullreq head-rev))
+         ;; With the rendered diffs, which go when the commits move.
+         (base (with-memoization (gethash :merge-base fate-review--rendered)
+                 (magit-git-string "merge-base" (oref pullreq base-rev) head))))
+    (cl-flet ((show (rev path)
+                (with-temp-buffer
+                  (let ((coding-system-for-read 'utf-8))
+                    (magit-git-insert "cat-file" "-p" (concat rev ":" path)))
+                  (buffer-string))))
+      (list (if (equal (plist-get file :status) "A")
+                ""
+              (show base (plist-get file :old-path)))
+            (if (equal (plist-get file :status) "D")
+                ""
+              (show head (plist-get file :path)))))))
+
+(defun fate/review--compare (file &optional texts)
+  "Return the hunks of FILE as codediff sees them, of TEXTS if given.
+A hunk is a list of (OLD NEW CHANGED OLD-TEXT NEW-TEXT): lines paired as
+in VS Code, OLD or NEW nil where the other side has more lines there.
+Shown are the changes, the lines around them, and every line of git's
+diff, for only those can be commented on."
+  (require 'codediff-core)
+  (pcase-let* ((`(,old ,new) (or texts (fate/review--texts file)))
+               (changes (append (plist-get
+                                 (codediff-compute
+                                  old new (list :ignore_trim
+                                                (and fate/review-ignore-whitespace
+                                                     t)))
+                                 :changes)
+                                nil))
+               (rows (fate/review--align changes old new))
+               (count (length rows))
+               (lines (plist-get file :lines))
+               (shown (make-bool-vector count nil))
+               (inner (mapcan (##append (plist-get % :inner) nil) changes))
+               (hunks nil)
+               (hunk nil))
+    (dotimes (k count)
+      (pcase-let ((`(,o ,n ,changed) (aref rows k)))
+        (cond (changed
+               (cl-loop for i from (max 0 (- k fate/review-context))
+                        to (min (1- count) (+ k fate/review-context))
+                        do (aset shown i t)))
+              ((or (and o (gethash (cons 'old (1+ o)) lines))
+                   (and n (gethash (cons 'new (1+ n)) lines)))
+               (aset shown k t)))))
+    (dotimes (k (1+ count))
+      (cond ((and (< k count) (aref shown k)) (push (aref rows k) hunk))
+            (hunk (push (nreverse hunk) hunks) (setq hunk nil))))
+    (setq hunks (nreverse hunks))
+    (let* ((mode (fate/review--mode (plist-get file :path)))
+           (old-lines (fate/review--fontify-code
+                       old mode (fate/review--spans hunks #'car)
+                       (mapcar (##cons (aref % 0) (aref % 1)) inner)
+                       'fate-review-removed-refine))
+           (new-lines (fate/review--fontify-code
+                       new mode (fate/review--spans hunks #'cadr)
+                       (mapcar (##cons (aref % 2) (aref % 3)) inner)
+                       'fate-review-added-refine)))
+      (mapcar (##mapcar (pcase-lambda (`(,o ,n ,changed))
+                          (list o n changed
+                                (and o (aref old-lines o))
+                                (and n (aref new-lines n))))
+                        %)
+              hunks))))
+
+(defun fate/review--align (changes old new)
+  "Pair the lines of the texts OLD and NEW by codediff's CHANGES.
+Return a vector of (OLD NEW CHANGED), zero-based line numbers of which
+one is nil where the other side has more lines in a change.  Not the
+empty line codediff sees after a final newline, which git does not."
+  (cl-flet ((phantom (text)
+              (and (or (string-empty-p text) (string-suffix-p "\n" text))
+                   (cl-count ?\n text))))
+    (let ((i 0) (j 0) rows
+          (old-phantom (phantom old))
+          (new-phantom (phantom new)))
+      (cl-labels ((row (o n changed)
+                  (let ((o (and (not (eql o old-phantom)) o))
+                        (n (and (not (eql n new-phantom)) n)))
+                    (when (or o n)
+                      (push (list o n changed) rows))))
+                (same (to)
+                  (while (< i to)
+                    (row i j nil)
+                    (incf i) (incf j))))
+        (dolist (change changes)
+          (pcase-let ((`[,a0 ,a1 ,b0 ,b1] (plist-get change :lines)))
+            (same a0)
+            (dotimes (k (max (- a1 a0) (- b1 b0)))
+              (row (and (< (+ a0 k) a1) (+ a0 k))
+                   (and (< (+ b0 k) b1) (+ b0 k))
+                   t))
+            (setq i a1 j b1)))
+        (same (1+ (cl-count ?\n old))))
+      (vconcat (nreverse rows)))))
+
+(defun fate/review--spans (hunks side)
+  "Return the (FROM . TO) lines HUNKS show on SIDE, `car' or `cadr'."
+  (delq nil (mapcar (lambda (hunk)
+                      (when-let* ((numbers (delq nil (mapcar side hunk))))
+                        (cons (apply #'min numbers) (1+ (apply #'max numbers)))))
+                    hunks)))
+
+(defun fate/review--mode (path)
+  "Return the major mode for a file at PATH, as `set-auto-mode' finds it."
+  (let ((mode 'fundamental-mode))
+    ;; Only what it would turn on: turning a mode on takes its time.
+    (cl-letf (((symbol-function 'set-auto-mode-0)
+               (lambda (found &rest _) (setq mode found))))
+      (with-temp-buffer
+        (let ((buffer-file-name (expand-file-name path)))
+          (ignore-errors (set-auto-mode)))))
+    (if (fboundp 'major-mode-remap) (major-mode-remap mode) mode)))
+
+(defun fate/review--add-face (beg end face &optional object)
+  "Add FACE below the `font-lock-face' from BEG to END in OBJECT.
+Not as a `face', which would hide the `font-lock-face' of the text."
+  (while (< beg end)
+    (let ((next (next-single-property-change beg 'font-lock-face object end))
+          (was (get-text-property beg 'font-lock-face object)))
+      (put-text-property beg next 'font-lock-face
+                         (append (if (keywordp (car-safe was))
+                                     (list was)
+                                   (ensure-list was))
+                                 (list face))
+                         object)
+      (setq beg next))))
+
+(defun fate/review--fontify-code (text mode spans inner refine)
+  "Return a vector of the lines of TEXT, those in SPANS colored by MODE.
+SPANS are (FROM . TO) zero-based lines, the others are nil.  INNER are
+\(FROM . TO) UTF-16 offsets into TEXT of what changed, which get REFINE."
+  (let ((lines (make-vector (1+ (cl-count ?\n text)) nil))
+        unit)
+    ;; One buffer for each mode: in a new one a mode compiles its
+    ;; queries again, which takes longer than fontifying a file.
+    (with-current-buffer (let ((name (format " *fate-review-%s*" mode)))
+                           (or (get-buffer name)
+                               ;; Once, even if it fails.
+                               (with-current-buffer (get-buffer-create name)
+                                 (ignore-errors
+                                   (delay-mode-hooks (funcall mode)))
+                                 (current-buffer))))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert text))
+      ;; Codediff counts in UTF-16, where a character past the Basic
+      ;; Multilingual Plane takes two.
+      (goto-char (point-min))
+      (setq unit (if (progn (skip-chars-forward "\u0000-\uFFFF") (eobp))
+                     #'identity
+                   (let ((table (make-hash-table)) (u 0))
+                     (dotimes (i (length text))
+                       (puthash u i table)
+                       (incf u (if (> (aref text i) #xFFFF) 2 1)))
+                     (puthash u (length text) table)
+                     (##gethash % table 0))))
+      (pcase-dolist (`(,from . ,to) spans)
+        (goto-char (point-min))
+        (forward-line from)
+        (let ((beg (point)))
+          (forward-line (- to from))
+          (ignore-errors (font-lock-ensure beg (point)))
+          ;; As text properties of their own, which font-lock leaves be.
+          (let ((pos beg))
+            (while (< pos (point))
+              (let ((next (next-single-property-change pos 'face nil (point))))
+                (when-let* ((face (get-text-property pos 'face)))
+                  (put-text-property pos next 'font-lock-face face))
+                (setq pos next))))))
+      (pcase-dolist (`(,from . ,to) inner)
+        (fate/review--add-face (1+ (funcall unit from)) (1+ (funcall unit to))
+                               refine))
+      (pcase-dolist (`(,from . ,to) spans)
+        (goto-char (point-min))
+        (forward-line from)
+        (dotimes (k (- to from))
+          (let ((line (buffer-substring (point) (pos-eol))))
+            (remove-text-properties 0 (length line) '(face nil) line)
+            ;; Delta's limits: a line of a minified file can fill
+            ;; hundreds of screens, and takes seconds to wrap.
+            (when (> (length line) 2000)
+              (setq line (concat (substring line 0 2000)
+                                 (propertize (format " … %d more characters"
+                                                     (- (length line) 2000))
+                                             'font-lock-face 'shadow))))
+            (aset lines (+ from k) (string-replace "\t" "    " line)))
+          (forward-line))))
+    lines))
+
+(defun fate/review--lay-out (hunks width)
+  "Lay HUNKS out side by side in WIDTH columns, as (TEXT ROW CONT) lines."
+  (let* ((half (/ width 2))
+         (rooms (list (- half 8) (- width half 8)))
+         (result nil))
+    (cl-flet ((pieces (text room)
+                (if (<= (string-width text) room)
+                    (list text)
+                  (split-string (fate/review--wrap text room) "\n")))
+              (side (number piece face first end)
+                (concat " "
+                        (propertize (if (and number first)
+                                        (format "%5d" (1+ number))
+                                      "     ")
+                                    'font-lock-face
+                                    (pcase face
+                                      ('fate-review-removed 'magit-diffstat-removed)
+                                      ('fate-review-added 'magit-diffstat-added)
+                                      (_ 'shadow)))
+                        (propertize " " 'fate-review-code t)
+                        (let ((piece (copy-sequence (or piece ""))))
+                          (when face
+                            (fate/review--add-face 0 (length piece) face piece))
+                          piece)
+                        (apply #'propertize " "
+                               'display `(space :align-to ,end)
+                               (and face (list 'font-lock-face face))))))
+      (dolist (hunk hunks)
+        (pcase-let ((`(,o ,n) (car hunk)))
+          ;; Not before what begins at the beginning.
+          (unless (and (memq o '(0 nil)) (memq n '(0 nil)) (not result))
+            (push (list (concat "      " (propertize (format "⋯ %d" (1+ (or n o)))
+                                                   'font-lock-face 'shadow))
+                        nil nil)
+                  result)))
+        (pcase-dolist (`(,o ,n ,changed ,old ,new) hunk)
+          (let* ((left (and o (pieces old (nth 0 rooms))))
+                 (right (and n (pieces new (nth 1 rooms))))
+                 (row (cons (and o (1+ o)) (and n (1+ n)))))
+            (dotimes (k (max (length left) (length right)))
+              (push (list (concat
+                           (side o (nth k left)
+                                 (and changed o 'fate-review-removed)
+                                 (= k 0) half)
+                           (propertize
+                            (side n (nth k right)
+                                  (and changed n 'fate-review-added)
+                                  (= k 0) width)
+                            'fate-review-right t))
+                          row (> k 0))
+                    result))))))
+    (nreverse result)))
 
 ;;; API
 
@@ -953,6 +1260,7 @@ in which %s stands for the file."
   "DEL"     #'scroll-down-command
   "+"       #'fate/review-more-context
   "-"       #'fate/review-less-context
+  "L"       #'fate/review-toggle-renderer
   "d"       #'fate/review-description
   "g"       #'fate/review-refresh
   "q"       #'fate/review-quit
@@ -1311,14 +1619,7 @@ From its rule on, to the edge of the window, not under its indentation."
                           (pos-bol) 'fate-review-indent nil (pos-eol))
                          2)))
             (eol (min end (1+ (pos-eol)))))
-        ;; `font-lock-face', since a `face' would hide that of the text.
-        (while (< pos eol)
-          (let ((next (next-single-property-change pos 'font-lock-face nil eol)))
-            (put-text-property
-             pos next 'font-lock-face
-             (append (ensure-list (get-text-property pos 'font-lock-face))
-                     '(fate-review-thread)))
-            (setq pos next)))
+        (fate/review--add-face pos eol 'fate-review-thread)
         (goto-char eol)))))
 
 (defun fate/review--goto-thread (section)
@@ -1467,7 +1768,7 @@ Do not insert its diff yet if HIDE is non-nil."
                                             (cons 'new (cdr row))))
                            (mapc #'fate/review--insert-thread
                                  (gethash key at)))))
-               (pcase-dolist (`(,text ,this ,cont) (fate/review--delta file))
+               (pcase-dolist (`(,text ,this ,cont) (fate/review--rows file))
                  (unless cont
                    (flush)
                    (setq row this)
@@ -1475,9 +1776,11 @@ Do not insert its diff yet if HIDE is non-nil."
                    (setq change
                          (and row
                               (not (and (car row) (cdr row)
-                                        (eq ?\s (car (gethash
-                                                      (cons 'old (car row))
-                                                      (plist-get file :lines)))))))))
+                                        ;; Or outside git's diff.
+                                        (memq (car (gethash
+                                                    (cons 'old (car row))
+                                                    (plist-get file :lines)))
+                                              '(?\s nil)))))))
                  (insert (propertize text 'fate-review-row row
                                      'fate-review-change change)
                          "\n"))
@@ -1896,7 +2199,7 @@ pull-request is.  Without PATH refresh the whole buffer."
   (interactive
    (list (or (forge-current-pullreq)
              (forge-get-pullreq (forge-read-pullreq "Review pull-request")))))
-  (unless (executable-find "delta")
+  (unless (or (eq fate/review-renderer 'codediff) (executable-find "delta"))
     (user-error "Reviewing needs delta, see https://github.com/dandavison/delta"))
   (let* ((repo (forge-get-repository pullreq))
          (default-directory (or (forge-get-worktree repo)
@@ -2107,7 +2410,9 @@ line at point or on the lines in the region, on the side point is on."
              (and (use-region-p)
                   (fate/review--row (region-beginning) side)))
             (lines (plist-get file :lines))
-            (end (gethash (cons side line) lines))
+            (end (or (gethash (cons side line) lines)
+                     (user-error "Not in git's diff, so the forge takes no \
+comment on it")))
             (start (and start-line
                         (/= start-line line)
                         (gethash (cons side start-line) lines))))
@@ -2271,6 +2576,15 @@ submit again later"))
   (setq fate-review--fetch t)
   (clrhash fate-review--rendered)
   (fate/review--refresh))
+
+(defun fate/review-toggle-renderer ()
+  "Lay the diffs out with the other of delta and codediff, here."
+  (interactive)
+  (setq-local fate/review-renderer
+              (if (eq fate/review-renderer 'codediff) 'delta 'codediff))
+  (clrhash fate-review--rendered)
+  (fate/review--refresh)
+  (message "Diffs laid out by %s" fate/review-renderer))
 
 (defun fate/review-more-context (&optional less)
   "Show more unchanged lines around the changes."
@@ -2496,7 +2810,8 @@ On a picture of a comment, marked with ▨, show that at its full size."
     ("RET" "visit line in file" fate/review-visit)
     ("e" "ediff" fate/review-ediff)
     ("+" "more context" fate/review-more-context)
-    ("-" "less context" fate/review-less-context)]
+    ("-" "less context" fate/review-less-context)
+    ("L" "delta or codediff" fate/review-toggle-renderer)]
    ["Move"
     ("n" "next change" fate/review-next-change)
     ("p" "previous change" fate/review-previous-change)
