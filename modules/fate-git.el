@@ -96,16 +96,14 @@
                            fate/review-image-setup) "exclude flyspell since jinx is running."))
 
 (use-package codediff
-  ;; VS Code's diff, which reviews lay the diffs out with; L in one
-  ;; switches to delta.  Its Rust module is built on installing.
+  ;; VS Code's diff, which reviews (fate/review) lay the diffs out with.
+  ;; Its Rust module is built on installing.
   :preface
   (require 'package-vc)
   (add-to-list 'package-vc-allow-build-commands 'codediff)
   :vc (:url "https://github.com/roife/codediff"
        :shell-command "cargo build --manifest-path native/Cargo.toml --release --locked")
-  :defer t
-  :init
-  (setq fate/review-renderer 'codediff))
+  :defer t)
 
 (use-package git-modes
   :defer t)

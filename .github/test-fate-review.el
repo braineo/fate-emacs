@@ -1,6 +1,6 @@
 ;;; test-fate-review.el --- Tests for fate-review -*- lexical-binding: t; -*-
 
-;; Run with `make test'.  Skipped when forge or delta is not installed (CI).
+;; Run with `make test'.  Skipped when forge or codediff is not installed (CI).
 
 ;;; Code:
 
@@ -10,8 +10,9 @@
 (package-initialize)
 (add-to-list 'load-path (expand-file-name "../user-lisp" (file-name-directory
                                                          (or load-file-name buffer-file-name))))
-(defconst frv-test--usable (and (executable-find "git") (executable-find "delta")
-                                (require 'forge nil t)))
+(defconst frv-test--usable (and (executable-find "git") (require 'forge nil t)
+                                (ignore-errors (require 'codediff-core)
+                                               (codediff--load) t)))
 (when frv-test--usable
   (let ((load-prefer-newer t)) (require 'fate-review)))
 
@@ -95,6 +96,14 @@ Binary files /dev/null and b/pic.png differ
           fate-review--files (fate/review--parse-diff frv-test--patch)
           fate-review--store '(:viewed (("gone.txt" . "0000000")
                                         ("new name.el" . "stale"))))
+    ;; What git would show of each version, there being no repository.
+    (let ((above (mapconcat (##format "%d\n" %) (number-sequence 1 9))))
+      (cl-mapc (##nconc %1 (list :texts %2))
+               fate-review--files
+               `(("a\nb\nc\nd\n" "a\nB1\nB2\nc\nd\n")
+                 (,(concat above "keep\n(old)\n") ,(concat above "keep\n(new)\n"))
+                 ("bye\n" "")
+                 nil)))
     (let ((inhibit-read-only t)
           (items (list '(:id "1" :path "f.txt" :side old :line 2
                          :comments (("al" "2026-01-01T00:00:00Z" "on old b")))
@@ -113,7 +122,7 @@ Binary files /dev/null and b/pic.png differ
       (should (string-match-p "(binary file)" text))
       ;; Each thread follows the row that shows its line.
       (should (string-match-p
-               "2 b +  +  *\n +┃ ● Thread · al · 1 comment\n[^z]*?┃ on old b[^z]*? 3 B2 *\n +┃ ✓ Resolved · bo[^z]*?┃ ✎ Draft\n +┃ you draft, not sent\n +┃ my draft"
+               "2 b +2 B1 *\n +┃ ● Thread · al · 1 comment\n[^z]*?┃ on old b[^z]*? 3 B2 *\n +┃ ✓ Resolved · bo[^z]*?┃ ✎ Draft\n +┃ you draft, not sent\n +┃ my draft"
                text)))
     ;; The right column begins at its column, whatever the font makes of
     ;; the characters before it.
@@ -121,10 +130,7 @@ Binary files /dev/null and b/pic.png differ
     (re-search-forward "2 b ")
     (let ((right (text-property-any (pos-bol) (pos-eol) 'fate-review-right t)))
       (should (equal (get-text-property (1- right) 'display)
-                     `(space :align-to
-                             (,(string-width (buffer-substring-no-properties
-                                              (pos-bol) right))
-                              . width)))))
+                     '(space :align-to 40))))
     (cl-flet ((row (re &optional right)
                 (goto-char (point-min))
                 (re-search-forward re)
@@ -138,10 +144,10 @@ Binary files /dev/null and b/pic.png differ
       (should (equal (row " keep" t) '("new name.el" new 10)))
       (should (equal (row " (old)") '("new name.el" old 11)))
       (should (equal (row " (old)" t) '("new name.el" new 11)))
-      ;; Only one side shows a line, so either column means that side.
       (should (equal (row " b") '("f.txt" old 2)))
-      (should (equal (row " b" t) '("f.txt" old 2)))
-      (should (equal (row "^ +  +  +3 B2") '("f.txt" new 3)))
+      (should (equal (row " b" t) '("f.txt" new 2)))
+      ;; Only one side shows a line, so either column means that side.
+      (should (equal (row "^ +3 B2") '("f.txt" new 3)))
       (goto-char (point-min))
       (should-not (fate/review--row (point)))
       (search-forward "my draft")
@@ -170,35 +176,33 @@ Binary files /dev/null and b/pic.png differ
           (with-temp-buffer
             (setq fate-review--rendered (make-hash-table :test #'equal)
                   fate-review--width 120)
-            (let* ((file (car (fate/review--diff
-                               (forge-pullreq
-                                :base-rev (magit-rev-parse "HEAD~1")
-                                :head-rev (magit-rev-parse "HEAD")))))
-                   (rows (mapcar #'car (fate/review--delta file))))
+            (let* ((pullreq (forge-pullreq
+                             :base-rev (magit-rev-parse "HEAD~1")
+                             :head-rev (magit-rev-parse "HEAD")))
+                   (file (car (fate/review--diff pullreq)))
+                   ;; Not the lines that begin hunks, named by the function.
+                   (rows (let ((forge-buffer-topic pullreq))
+                           (mapcar #'car (seq-filter #'cadr
+                                                     (fate/review--rows file))))))
               (cl-flet ((faces (re)
                           (let* ((row (seq-find (##string-match re %) rows))
                                  (pos (match-beginning 0)) faces)
                             (while (< pos (match-end 0))
-                              (cl-pushnew (get-text-property pos 'font-lock-face row)
-                                          faces :test #'equal)
+                              (dolist (face (ensure-list
+                                             (get-text-property pos 'font-lock-face row)))
+                                (cl-pushnew face faces :test #'equal))
                               (setq pos (1+ pos)))
                             faces)))
                 (should (= (plist-get file :added) 3))
-                ;; Both the old and the new place of the moved function.
+                ;; Both the old and the new place of the moved function,
+                ;; which git found moved.
                 (should (= 2 (seq-count (##string-match-p "a-function-that-moves" %)
-                                        (split-string (mapconcat #'identity rows "\n")
-                                                      " "))))
-                (should (seq-every-p (##memq 'ansi-color-faint (ensure-list %))
-                                     (faces "a-function-that-moves")))
-                (should-not (seq-some (##memq 'ansi-color-faint (ensure-list %))
-                                      (faces "(setq value 2)")))
+                                        rows)))
+                (should (memq 'fate-review-moved (faces "a-function-that-moves")))
+                (should-not (memq 'fate-review-moved (faces "(setq value 2)")))
                 ;; The changed digit is set apart from the rest of its line.
-                (should (cdr (cl-remove-duplicates
-                              (mapcar (lambda (face)
-                                        (plist-get (cl-find-if #'plistp (ensure-list face))
-                                                   :background))
-                                      (faces "(setq value 2)"))
-                              :test #'equal)))))))
+                (should (memq 'fate-review-added-refine (faces "2)")))
+                (should-not (memq 'fate-review-added-refine (faces "(setq value")))))))
       (delete-directory dir t))))
 
 (ert-deftest frv-test-wrap ()
@@ -333,25 +337,6 @@ index 6c81b4d..0000000
       (should (string-match-p "(submodule 6c81b4d[0-9a-f]+ → 0a1b2c3[0-9a-f]+)"
                               (buffer-string))))))
 
-(ert-deftest frv-test-tame-patch ()
-  "What delta cannot take is replaced, line for line."
-  (skip-unless frv-test--usable)
-  (with-temp-buffer
-    (insert "+a" (string #x3fffa9 #x3fffa9) "b\n"
-            "+\e[32m" (make-string 1990 ?x) "\e[1;32m" (make-string 500 ?y) "\n"
-            "+short\n"
-            "-end\e[m\n\e[31m\\ No newline at end of file\e[m\n+end\n")
-    (fate/review--tame-patch)
-    (should (equal (split-string (buffer-string) "\n")
-                   (list "+a\ufffdb"
-                         ;; Cut inside a color sequence, which must not be left half.
-                         (concat "+\e[32m" (make-string 1990 ?x)
-                                 "\e[m … 503 more characters")
-                         "+short"
-                         ;; Git's remark is not a line of its own.
-                         "-end\e[m \\ No newline at end of file\e[m"
-                         "+end" "")))))
-
 (ert-deftest frv-test-odd-content ()
   "Lines keep their numbers after bytes that are not UTF-8, and CRLF."
   (skip-unless frv-test--usable)
@@ -374,11 +359,11 @@ index 6c81b4d..0000000
           (with-temp-buffer
             (setq fate-review--rendered (make-hash-table :test #'equal)
                   fate-review--width 120)
-            (let* ((file (car (fate/review--diff
-                               (forge-pullreq
-                                :base-rev (magit-rev-parse "HEAD~1")
-                                :head-rev (magit-rev-parse "HEAD")))))
-                   (rows (fate/review--delta file))
+            (let* ((forge-buffer-topic (forge-pullreq
+                                        :base-rev (magit-rev-parse "HEAD~1")
+                                        :head-rev (magit-rev-parse "HEAD")))
+                   (file (car (fate/review--diff forge-buffer-topic)))
+                   (rows (fate/review--rows file))
                    (case-fold-search nil)
                    (shown (lambda (re)
                             (nth 1 (seq-find (##string-match-p re (car %))
@@ -393,8 +378,8 @@ index 6c81b4d..0000000
                                     rows))))
               ;; No filler before the first line of the file.
               (should (equal (nth 1 (car rows)) '(1 . 1)))
-              ;; One line for a hunk header, not a box of three.
-              (should-not (seq-find (##string-match-p "[┐┘]" (car %)) rows))
+              ;; Without the carriage returns of the old version.
+              (should-not (seq-find (##string-search "\r" (car %)) rows))
               (should (eql 4 (car (funcall shown "four"))))
               (should (eql 4 (cdr (funcall shown "FOUR")))))))
       (delete-directory dir t))))
@@ -751,14 +736,17 @@ line 12
       (should (equal (cdr (fate/review--row (point) 'old)) '(old 1)))
       (execute-kbd-macro (kbd "p"))
       (should (equal (cdr (fate/review--row (point))) '(new 14)))
+      ;; In the first column, which there is the old side: both lines
+      ;; are on one row.
       (execute-kbd-macro (kbd "p"))
-      (should (equal (cdr (fate/review--row (point))) '(new 13)))
+      (should (equal (cdr (fate/review--row (point))) '(old 13)))
       (should-error (fate/review-previous-change) :type 'user-error)
-      (should (equal (cdr (fate/review--row (point))) '(new 13)))
-      ;; A short line on the way does not take point out of its column.
+      (should (equal (cdr (fate/review--row (point))) '(old 13)))
+      ;; Rows reach across the window, so point keeps its column, and
+      ;; a short line on the way would not take it out of it either.
       (move-to-column column)
       (execute-kbd-macro (kbd "n n"))
-      (should (< (current-column) column))
+      (should (= (current-column) column))
       (execute-kbd-macro (kbd "p p"))
       (move-to-column column)
       (execute-kbd-macro (kbd "n n p p"))
@@ -1409,22 +1397,19 @@ pull-request as it is now, so that is what is shown once they are here."
 ;; ponytail: timings are not tested; the script that measured them on a
 ;; real merge-request is not kept, write one when this gets slow again.
 (ert-deftest frv-test-session-speed ()
-  "Files share a run of delta, and a description is fontified once."
+  "Files share a run of git for their texts, and a description is
+fontified once."
   (skip-unless frv-test--usable)
   (frv-test--with-review
-    (let* ((files fate-review--files)
-           (alone (mapcar (lambda (file)
-                            (let ((fate-review--files nil))
-                              (clrhash fate-review--rendered)
-                              (fate/review--delta file)))
-                          files))
-           (runs 0))
+    (let ((files (fate/review--diff pullreq))
+          (runs 0))
       (clrhash fate-review--rendered)
+      (setq fate-review--compared nil)
       (cl-letf* ((real (symbol-function 'call-process-region))
                  ((symbol-function 'call-process-region)
-                  (lambda (&rest args) (incf runs) (apply real args))))
-        (should (equal-including-properties
-                 (mapcar #'fate/review--delta files) alone)))
+                  (lambda (&rest args) (incf runs) (apply real args)))
+                 (fate-review--files files))
+        (mapc #'fate/review--rows files))
       (should (= runs 1)))
     ;; Its first lines once, and then never again.
     (let ((fontified 0))
@@ -1471,7 +1456,7 @@ pull-request as it is now, so that is what is shown once they are here."
                   (mapcar (##mapcar (pcase-lambda (`(,o ,n ,c ,ot ,nt . ,_))
                                       (list o n c (and ot (substring-no-properties ot))
                                             (and nt (substring-no-properties nt))))
-                                    %)
+                                    (cdr %))
                           hunks))))
     ;; A change, the lines around it; the line added at the end, but
     ;; not the empty one codediff sees after it.
@@ -1484,14 +1469,16 @@ pull-request as it is now, so that is what is shown once they are here."
     (let ((file (append (list :patch "@@ -2 +2 @@\n\e[1;35m-b\e[m\n\e[1;32m+B\e[m")
                         file)))
       ;; Removed b was moved, added B not.
-      (should (equal (nth 5 (nth 1 (car (fate/review--compare file (list old new)))))
+      (should (equal (nth 5 (nth 2 (car (fate/review--compare file (list old new)))))
                      '(t))))
     ;; And what git shows, which can be commented on.
     (puthash '(old . 7) '(?\s 7 7 "g") lines)
-    (let* ((hunks (fate/review--compare file (list old new)))
-           (rows (fate/review--lay-out hunks 60 '((8 . "(defun g ()"))))
+    (let* ((hunks (fate/review--compare
+                   (append '(:headers ((8 . "(defun g ()"))) file)
+                   (list old new)))
+           (rows (fate/review--lay-out hunks 60))
            (text (##substring-no-properties (car %))))
-      (should (equal (mapcar #'car (mapcar #'car hunks)) '(0 6 9)))
+      (should (equal (mapcar (##car (cadr %)) hunks) '(0 6 9)))
       ;; Each hunk after the first is introduced by where it begins, and
       ;; by what git names the hunk of git's it is in.
       (should (equal (mapcar (##string-trim-right (funcall text %))
