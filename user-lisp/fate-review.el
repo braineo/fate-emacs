@@ -3,9 +3,10 @@
 ;;; Commentary:
 ;; Forge knows nothing about code review.  `fate/review' shows a
 ;; pull-request of GitHub or GitLab the way their "changes" pages do,
-;; file by file and side by side (rendered by delta), with the review
-;; threads below the lines they are about.  It reviews the pull-request
-;; at point, in a list of them as well, and else asks for one.
+;; file by file and side by side, compared as VS Code does (by
+;; codediff), with the review threads below the lines they are about.
+;; It reviews the pull-request at point, in a list of them as well, and
+;; else asks for one.
 ;;
 ;;   c, C-c C-c  comment on the line at point or the lines in the region,
 ;;               on the side point is on; on a thread, reply; on a draft,
@@ -38,10 +39,10 @@
 ;;; Code:
 
 (require 'forge)
-(require 'ansi-color)
 
 (declare-function posframe-show "ext:posframe")
 (declare-function codediff-compute "codediff-core" (original modified &optional options))
+(declare-function codediff--load "codediff-core" ())
 (declare-function posframe-hide "ext:posframe")
 (declare-function posframe-hidehandler-when-buffer-switch "ext:posframe")
 (declare-function pele-render-async "ext:pele")
@@ -82,18 +83,8 @@ file whose diff is turned off with -diff, the older way to say it."
   :type 'natnum
   :group 'forge)
 
-(defcustom fate/review-renderer 'delta
-  "What lays the diffs out side by side.
-`delta' runs delta, with the colors of its configuration.  `codediff'
-compares the files with roife's port of VS Code's diff and lays them
-out here: lines are paired as in VS Code, long lines wrap at words,
-and the code has the colors of its major mode.  That needs codediff,
-its module built."
-  :type '(choice (const delta) (const codediff))
-  :group 'forge)
-
 (defcustom fate/review-ignore-whitespace t
-  "Non-nil if the codediff renderer does not mark a change of indentation.
+  "Non-nil if a change of indentation is not marked as a change.
 Such a line is shown all the same, and can be commented on."
   :type 'boolean
   :group 'forge)
@@ -101,13 +92,13 @@ Such a line is shown all the same, and can be commented on."
 (defface fate-review-removed
   '((((background dark)) :background "#362020" :extend t)
     (t :background "#ffeaea" :extend t))
-  "Face of a removed line, as laid out by the codediff renderer."
+  "Face of a removed line."
   :group 'forge)
 
 (defface fate-review-added
   '((((background dark)) :background "#203624" :extend t)
     (t :background "#e6f6e6" :extend t))
-  "Face of an added line, as laid out by the codediff renderer."
+  "Face of an added line."
   :group 'forge)
 
 (defface fate-review-moved
@@ -117,8 +108,8 @@ Such a line is shown all the same, and can be commented on."
   :group 'forge)
 
 (defface fate-review-hunk
-  '((t :inherit magit-diff-hunk-heading :extend t))
-  "Face of the line that begins a hunk, as laid out by codediff."
+  '((t :inherit magit-diff-hunk-heading :weight normal :extend t))
+  "Face of the line that begins a hunk."
   :group 'forge)
 
 (defface fate-review-removed-refine
@@ -310,10 +301,11 @@ Their :generated becomes t, `no', or nil if nothing is said."
                            "--dst-prefix=b/"
                            ,(format "-U%d" fate/review-context) ,range))
                   (buffer-string))))
-      ;; Git marks moved lines by color, which delta then dims, so each
-      ;; file's patch is kept with colors.  What is parsed is a second,
-      ;; plain diff: that is several times faster than stripping the
-      ;; colors from the first when a pull-request is huge.
+      ;; Git marks the lines moved from one file to another by color, so
+      ;; each file's patch is kept with colors, for `fate/review--moved'.
+      ;; What is parsed is a second, plain diff: that is several times
+      ;; faster than stripping the colors from the first when a
+      ;; pull-request is huge.
       (let ((files (fate/review--parse-diff (diff "diff" "--no-color"))))
         (cl-mapc (lambda (file patch)
                    (plist-put file :patch (concat "diff --git " patch)))
@@ -327,156 +319,23 @@ Their :generated becomes t, `no', or nil if nothing is said."
         (fate/review--mark-generated files (oref pullreq head-rev))
         files))))
 
-(defun fate/review--tame-patch ()
-  "Change what delta chokes on in the patch in the current buffer."
-  ;; It drops a colored line that is not valid UTF-8, and then numbers
-  ;; all the lines after it wrongly.
-  (goto-char (point-min))
-  (while (re-search-forward "[\x3fff80-\x3fffff]+" nil t)
-    (replace-match "\ufffd"))
-  ;; It shows git's remark about a missing final newline across both
-  ;; columns, and does not pair the lines around it anymore.  At the end
-  ;; of the line it is about, the remark is just another difference.
-  (goto-char (point-min))
-  (while (re-search-forward "\n\\(?:\e\\[[0-9;]*m\\)*\\\\ " nil t)
-    (replace-match " \\ " t t))
-  ;; A line of a minified or generated file can fill hundreds of screens,
-  ;; and take seconds to wrap.
-  (goto-char (point-min))
-  (while (not (eobp))
-    (when (> (- (pos-eol) (point)) 2000)
-      (forward-char 2000)
-      (let ((more (- (pos-eol) (point))))
-        (delete-region (point) (pos-eol))
-        (when (looking-back "\e\\[[0-9;]*" (pos-bol)) ;half a color
-          (replace-match ""))
-        (insert (format "\e[m … %d more characters" more))))
-    (forward-line)))
-
-(defun fate/review--delta (file)
-  "Return the diff of FILE rendered side by side, as (TEXT ROW CONT) lines.
-ROW is (OLD . NEW), the numbers of the lines shown on that screen line,
-and CONT is non-nil if it merely continues the previous screen line."
-  (let ((rendered fate-review--rendered)
-        (path (plist-get file :path))
-        (coding-system-for-read 'utf-8)
-        (coding-system-for-write 'utf-8)
-        (width fate-review--width)
-        (room 1000))
-    (unless (gethash path rendered)
-      ;; Delta takes longer to start than to render a file, so the files
-      ;; that are shown after this one go with it, as many as do not
-      ;; make it wait: about a thousand lines.
-      (let ((files (cons file
-                         (seq-take-while
-                          (##>= (decf room (hash-table-count
-                                            (plist-get % :lines)))
-                                0)
-                          (seq-remove
-                           (##or (gethash (plist-get % :path) rendered)
-                                 (fate/review--viewed-p %)
-                                 (fate/review--fold-reason %)
-                                 (= 0 (hash-table-count (plist-get % :lines))))
-                           (cdr (memq file fate-review--files)))))))
-        (with-temp-buffer
-          ;; Private use characters end each file and delimit the line
-          ;; numbers, since anything else can also appear in the code,
-          ;; and the user's delta configuration can change everything
-          ;; that is not given here.
-          (dolist (file files)
-            (insert (plist-get file :patch))
-            (insert (if (bolp) "" "\n") "\ue004\n"))
-          (fate/review--tame-patch)
-          (unless (eq 0 (call-process-region
-                         nil nil "delta" t t nil
-                         "--side-by-side" "--line-numbers" "--paging=never"
-                         "--true-color=always" "--file-style=omit"
-                         "--hunk-header-decoration-style=none"
-                         "--wrap-max-lines=unlimited"
-                         ;; A wrapped line goes on below, unmarked, as
-                         ;; text does on a page.
-                         "--wrap-left-symbol= " "--wrap-right-symbol= "
-                         "--wrap-right-prefix-symbol= "
-                         "--map-styles=bold purple => dim syntax, \
-bold cyan => dim syntax"
-                         (format "--width=%d" width)
-                         "--line-numbers-left-format=\ue000{nm:>5}\ue001"
-                         "--line-numbers-right-format=\ue002{np:>5}\ue003"))
-            (error "Cannot render diff: %s" (string-trim (buffer-string))))
-          (cl-mapc (##puthash (plist-get %1 :path) %2 rendered)
-                   files
-                   (split-string (buffer-string) "^\ue004\n")))))
-    ;; What delta said about a file is only made lines of once that file
-    ;; is shown, for that takes its time as well.
-    (let ((text (gethash path rendered))
-          row lines)
-      (if (listp text)
-          text
-        (dolist (line (split-string (ansi-color-apply text) "\n"))
-          (let ((cont nil) pad right)
-            (if (not (string-match
-                      "^\ue000 *\\([0-9]*\\)\ue001.*?\\( *\\)\ue002 *\\([0-9]*\\)\ue003"
-                      line))
-                (setq row nil)
-              (let ((old (string-to-number (match-string 1 line)))
-                    (new (string-to-number (match-string 3 line))))
-                (setq pad (match-beginning 2))
-                (setq right (match-end 2))
-                (if (= 0 old new)
-                    (setq cont t)
-                  (setq row (cons (and (> old 0) old) (and (> new 0) new))))))
-            ;; No rules between the numbers and the code, nor between the
-            ;; columns: the backgrounds and the gutter part them.
-            (let ((ends (list (string-search "\ue001" line)
-                              (string-search "\ue003" line))))
-              (setq line (replace-regexp-in-string "[\ue000-\ue003]" " " line))
-              ;; Only now, for replacing a character drops its properties.
-              (dolist (end ends)
-                (when end
-                  (put-text-property end (1+ end) 'fate-review-code t line))))
-            (when right
-              (put-text-property right (length line) 'fate-review-right t line)
-              ;; A character the font lacks is drawn with another, as wide
-              ;; as that one likes, whatever delta and Emacs count it as.
-              ;; So what pads the left column ends where the right one is
-              ;; to begin, in columns of the font in use, scaled or not.
-              (put-text-property
-               pad right 'display
-               `(space :align-to (,(string-width line 0 right) . width)) line))
-            ;; Not the blank lines around the hunks, nor the header of a
-            ;; hunk that only says it begins at the beginning.
-            (unless (or (string-empty-p line)
-                        (and (not row) (not lines)
-                             (string-match-p "\\`• 1: *\\'" line)))
-              (push (list line row cont) lines))))
-        (puthash path (nreverse lines) rendered)))))
-
-;;; Codediff
+;;; Layout
 
 (defun fate/review--rows (file)
   "Return the diff of FILE laid out side by side, as (TEXT ROW CONT) lines.
-See `fate/review--delta'; `fate/review-renderer' says which lays it out."
-  (if (eq fate/review-renderer 'codediff)
-      (with-memoization (gethash (plist-get file :path) fate-review--rendered)
-        (fate/review--lay-out
-         (fate/review--compared file) fate-review--width
-         ;; In the colors of the code they are lines of.
-         (and-let* ((headers (plist-get file :headers)))
-           (cl-mapcar #'cons
-                      (mapcar #'car headers)
-                      (fate/review--fontify-code
-                       (mapconcat #'cdr headers "\n")
-                       (fate/review--mode (plist-get file :path))
-                       (list (cons 0 (length headers))) nil nil)))))
-    (fate/review--delta file)))
+ROW is (OLD . NEW), the numbers of the lines shown on that screen line,
+and CONT is non-nil if it merely continues the previous screen line.
+Codediff compares the file, VS Code's diff ported to Rust."
+  (with-memoization (gethash (plist-get file :path) fate-review--rendered)
+    (fate/review--lay-out (fate/review--compared file) fate-review--width)))
 
 (defun fate/review--compared (file)
   "Return what `fate/review--compare' says of FILE, which a resize keeps.
 A refresh parses the diff anew, so it is kept by what it depends on."
   (with-memoization
       (gethash (list (plist-get file :path) (plist-get file :old-path)
-                     (oref forge-buffer-topic base-rev)
-                     (oref forge-buffer-topic head-rev)
+                     (and forge-buffer-topic (oref forge-buffer-topic base-rev))
+                     (and forge-buffer-topic (oref forge-buffer-topic head-rev))
                      fate/review-context fate/review-ignore-whitespace)
                (with-memoization fate-review--compared
                  (make-hash-table :test #'equal)))
@@ -536,19 +395,15 @@ than to read a file."
 
 (defun fate/review--compare (file &optional texts)
   "Return the hunks of FILE as codediff sees them, of TEXTS if given.
-A hunk is a list of (OLD NEW CHANGED OLD-TEXT NEW-TEXT): lines paired as
-in VS Code, OLD or NEW nil where the other side has more lines there.
+A hunk is (NAME . ROWS), NAME the line git names it by, the function it
+is in, if any.  A row is (OLD NEW CHANGED OLD-TEXT NEW-TEXT MOVED):
+lines paired as in VS Code, OLD or NEW nil where the other side has
+more lines there, and MOVED (OLD-MOVED . NEW-MOVED) if CHANGED.
 Shown are the changes, the lines around them, and every line of git's
 diff, for only those can be commented on."
   (require 'codediff-core)
   (pcase-let* ((`(,old ,new) (or texts (fate/review--texts file)))
-               (changes (append (plist-get
-                                 (codediff-compute
-                                  old new (list :ignore_trim
-                                                (and fate/review-ignore-whitespace
-                                                     t)))
-                                 :changes)
-                                nil))
+               (`(,changes ,old ,new) (fate/review--codediff old new))
                (rows (fate/review--align changes old new))
                (count (length rows))
                (lines (plist-get file :lines))
@@ -570,8 +425,21 @@ diff, for only those can be commented on."
             (hunk (push (nreverse hunk) hunks) (setq hunk nil))))
     (setq hunks (nreverse hunks))
     (let* ((mode (fate/review--mode (plist-get file :path)))
+           ;; What git names each hunk of git's by, it takes from the old
+           ;; file: the line, which is colored as it is there.
+           (names (mapcar (lambda (hunk)
+                            (let* ((row (car hunk))
+                                   (line (1+ (or (nth 1 row) (nth 0 row)))))
+                              (cdr (seq-find (##<= (car %) line)
+                                             (plist-get file :headers)))))
+                          hunks))
+           (name-lines (fate/review--name-lines
+                        old (mapcar (##car (seq-find #'car %)) hunks) names))
            (old-lines (fate/review--fontify-code
-                       old mode (fate/review--spans hunks #'car)
+                       old mode
+                       (append (mapcar (##cons % (1+ %)) (delq nil (copy-sequence
+                                                                     name-lines)))
+                               (fate/review--spans hunks #'car))
                        (mapcar (##cons (aref % 0) (aref % 1)) inner)
                        'fate-review-removed-refine))
            (new-lines (fate/review--fontify-code
@@ -579,7 +447,11 @@ diff, for only those can be commented on."
                        (mapcar (##cons (aref % 2) (aref % 3)) inner)
                        'fate-review-added-refine)))
       (let ((moved (fate/review--moved file)))
-        (mapcar (##mapcar (pcase-lambda (`(,o ,n ,changed))
+        (cl-mapcar
+         (lambda (name line hunk)
+           (cons
+            (if line (aref old-lines line) name)
+            (mapcar (pcase-lambda (`(,o ,n ,changed))
                             (list o n changed
                                   (and o (aref old-lines o))
                                   (and n (aref new-lines n))
@@ -588,8 +460,48 @@ diff, for only those can be commented on."
                                                              moved))
                                              (and n (gethash (cons 'new (1+ n))
                                                              moved))))))
-                          %)
-                hunks)))))
+                    hunk)))
+         names name-lines hunks)))))
+
+(defun fate/review--codediff (old new)
+  "Return the changes from OLD to NEW as codediff finds them, and the texts.
+It takes only Unicode, so bytes that are not UTF-8 are replaced if any."
+  (cl-flet ((changes (old new)
+              (append (plist-get (codediff-compute
+                                  old new (list :ignore_trim
+                                                (and fate/review-ignore-whitespace
+                                                     t)))
+                                 :changes)
+                      nil)))
+    (condition-case nil
+        (list (changes old new) old new)
+      (error
+       (let ((old (replace-regexp-in-string "[\x3fff80-\x3fffff]" "\ufffd"
+                                            old t t))
+             (new (replace-regexp-in-string "[\x3fff80-\x3fffff]" "\ufffd"
+                                            new t t)))
+         (list (changes old new) old new))))))
+
+(defun fate/review--name-lines (text starts names)
+  "Return the line of TEXT each of NAMES is, as git finds it, or nil.
+That is the last line that begins with it before the line of STARTS in
+the same place, which ascend; lines count from zero."
+  (let ((wanted (delete-dups (delq nil (copy-sequence names))))
+        (seen (make-hash-table :test #'equal))
+        (pos 0)
+        (line 0))
+    (cl-mapcar (lambda (start name)
+                 (while (and pos start (< line start))
+                   (dolist (want wanted)
+                     (when (eq t (compare-strings
+                                  want nil nil text pos
+                                  (min (length text) (+ pos (length want)))))
+                       (puthash want line seen)))
+                   (setq pos (and-let* ((end (string-search "\n" text pos)))
+                               (1+ end)))
+                   (incf line))
+                 (and name (gethash name seen)))
+               starts names)))
 
 (defun fate/review--moved (file)
   "Return a hash table of the (SIDE . LINE)s of FILE git found moved.
@@ -727,20 +639,21 @@ SPANS are (FROM . TO) zero-based lines, the others are nil.  INNER are
         (dotimes (k (- to from))
           (let ((line (buffer-substring (point) (pos-eol))))
             (remove-text-properties 0 (length line) '(face nil) line)
-            ;; Delta's limits: a line of a minified file can fill
-            ;; hundreds of screens, and takes seconds to wrap.
+            ;; A line of a minified file can fill hundreds of screens,
+            ;; and takes seconds to wrap.
             (when (> (length line) 2000)
               (setq line (concat (substring line 0 2000)
                                  (propertize (format " … %d more characters"
                                                      (- (length line) 2000))
                                              'font-lock-face 'shadow))))
-            (aset lines (+ from k) (string-replace "\t" "    " line)))
+            (aset lines (+ from k)
+                  (string-replace "\t" "    " (string-remove-suffix "\r" line))))
           (forward-line))))
     lines))
 
-(defun fate/review--lay-out (hunks width &optional headers)
+(defun fate/review--lay-out (hunks width)
   "Lay HUNKS out side by side in WIDTH columns, as (TEXT ROW CONT) lines.
-HEADERS are those of git's hunks, see `fate/review--parse-diff'."
+See `fate/review--compare' for HUNKS."
   (let* ((half (/ width 2))
          (rooms (list (- half 8) (- width half 8)))
          (result nil))
@@ -786,14 +699,11 @@ HEADERS are those of git's hunks, see `fate/review--parse-diff'."
                         (apply #'propertize " "
                                'display `(space :align-to ,end)
                                (and face (list 'font-lock-face face))))))
-      (dolist (hunk hunks)
+      (pcase-dolist (`(,name . ,hunk) hunks)
         (pcase-let ((`(,o ,n) (car hunk)))
           ;; Not before what begins at the beginning.
           (unless (and (memq o '(0 nil)) (memq n '(0 nil)) (not result))
-            (let* ((line (1+ (or n o)))
-                   ;; What git names the hunk this one begins in by.
-                   (name (cdr (seq-find (##<= (car %) line) headers)))
-                   ;; A band across, the name where the code begins.
+            (let* (;; A band across, the name where the code begins.
                    (text (concat (propertize "     ⋯ " 'font-lock-face 'shadow)
                                  (and name (copy-sequence
                                             (truncate-string-to-width
@@ -1386,7 +1296,6 @@ in which %s stands for the file."
   "DEL"     #'scroll-down-command
   "+"       #'fate/review-more-context
   "-"       #'fate/review-less-context
-  "L"       #'fate/review-toggle-renderer
   "d"       #'fate/review-description
   "g"       #'fate/review-refresh
   "q"       #'fate/review-quit
@@ -2325,8 +2234,8 @@ pull-request is.  Without PATH refresh the whole buffer."
   (interactive
    (list (or (forge-current-pullreq)
              (forge-get-pullreq (forge-read-pullreq "Review pull-request")))))
-  (unless (or (eq fate/review-renderer 'codediff) (executable-find "delta"))
-    (user-error "Reviewing needs delta, see https://github.com/dandavison/delta"))
+  (unless (ignore-errors (require 'codediff-core) (codediff--load) t)
+    (user-error "Reviewing needs codediff, see https://github.com/roife/codediff"))
   (let* ((repo (forge-get-repository pullreq))
          (default-directory (or (forge-get-worktree repo)
                                 (user-error "No local clone of %s"
@@ -2703,15 +2612,6 @@ submit again later"))
   (clrhash fate-review--rendered)
   (fate/review--refresh))
 
-(defun fate/review-toggle-renderer ()
-  "Lay the diffs out with the other of delta and codediff, here."
-  (interactive)
-  (setq-local fate/review-renderer
-              (if (eq fate/review-renderer 'codediff) 'delta 'codediff))
-  (clrhash fate-review--rendered)
-  (fate/review--refresh)
-  (message "Diffs laid out by %s" fate/review-renderer))
-
 (defun fate/review-more-context (&optional less)
   "Show more unchanged lines around the changes."
   (interactive)
@@ -2936,8 +2836,7 @@ On a picture of a comment, marked with ▨, show that at its full size."
     ("RET" "visit line in file" fate/review-visit)
     ("e" "ediff" fate/review-ediff)
     ("+" "more context" fate/review-more-context)
-    ("-" "less context" fate/review-less-context)
-    ("L" "delta or codediff" fate/review-toggle-renderer)]
+    ("-" "less context" fate/review-less-context)]
    ["Move"
     ("n" "next change" fate/review-next-change)
     ("p" "previous change" fate/review-previous-change)
