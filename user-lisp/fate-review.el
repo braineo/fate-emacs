@@ -646,8 +646,7 @@ SPANS are (FROM . TO) zero-based lines, the others are nil.  INNER are
                                  (propertize (format " … %d more characters"
                                                      (- (length line) 2000))
                                              'font-lock-face 'shadow))))
-            (aset lines (+ from k)
-                  (string-replace "\t" "    " (string-remove-suffix "\r" line))))
+            (aset lines (+ from k) (string-replace "\t" "    " line)))
           (forward-line))))
     lines))
 
