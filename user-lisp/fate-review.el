@@ -2473,10 +2473,17 @@ comment on it")))
 (defun fate/review-insert-suggestion ()
   "Insert a suggestion to change the lines being commented on."
   (interactive)
-  (insert "```suggestion\n"
-          (or (plist-get fate-review--target :suggestion)
-              (user-error "Only lines of the new side can be suggested on"))
-          "\n```\n"))
+  (let ((lines (or (plist-get fate-review--target :suggestion)
+                   (user-error "Only lines of the new side can be suggested on"))))
+    ;; Gitlab replaces only the line commented on, the last, unless told
+    ;; how many lines above it the suggestion starts.
+    (insert "```suggestion"
+            (if (and (cl-typep (forge-get-repository forge--buffer-post-object)
+                               'forge-gitlab-repository)
+                     (string-search "\n" lines))
+                (format ":-%d+0" (cl-count ?\n lines))
+              "")
+            "\n" lines "\n```\n")))
 
 (keymap-set forge-post-mode-map "C-c C-s" #'fate/review-insert-suggestion)
 
@@ -2492,7 +2499,16 @@ comment on it")))
         (fate/review--publish repo pullreq review body)
       (when (string-empty-p body)
         (user-error "Empty comment"))
-      (let ((draft (plist-put (copy-sequence target) :body body)))
+      ;; The stored draft, not TARGET: since this buffer was opened its
+      ;; upload may have given it a note, which must be edited, not doubled.
+      (let ((draft (plist-put
+                    (copy-sequence
+                     (or (with-current-buffer review
+                           (seq-find (##equal (plist-get % :id)
+                                              (plist-get target :id))
+                                     (plist-get fate-review--store :drafts)))
+                         target))
+                    :body body)))
         ;; Saved first, so that it survives a failure to post.
         (with-current-buffer review
           (fate/review--set-draft draft))
