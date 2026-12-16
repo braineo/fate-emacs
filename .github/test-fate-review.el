@@ -378,7 +378,8 @@ index 6c81b4d..0000000
                                     rows))))
               ;; No filler before the first line of the file.
               (should (equal (nth 1 (car rows)) '(1 . 1)))
-              ;; Without the carriage returns of the old version.
+              ;; Without the carriage returns of the old version, which
+              ;; decoding it as UTF-8 takes, as Emacs does visiting it.
               (should-not (seq-find (##string-search "\r" (car %)) rows))
               (should (eql 4 (car (funcall shown "four"))))
               (should (eql 4 (cdr (funcall shown "FOUR")))))))
