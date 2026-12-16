@@ -113,12 +113,12 @@ Binary files /dev/null and b/pic.png differ
       (should (string-match-p "(binary file)" text))
       ;; Each thread follows the row that shows its line.
       (should (string-match-p
-               "2│b +│ +│ *\n +┃ ● Thread · al · 1 comment\n[^z]*?┃ on old b[^z]*? 3│B2 *\n +┃ ✓ Resolved · bo[^z]*?┃ ✎ Draft\n +┃ you draft, not sent\n +┃ my draft"
+               "2 b +  +  *\n +┃ ● Thread · al · 1 comment\n[^z]*?┃ on old b[^z]*? 3 B2 *\n +┃ ✓ Resolved · bo[^z]*?┃ ✎ Draft\n +┃ you draft, not sent\n +┃ my draft"
                text)))
     ;; The right column begins at its column, whatever the font makes of
     ;; the characters before it.
     (goto-char (point-min))
-    (re-search-forward "2│b ")
+    (re-search-forward "2 b ")
     (let ((right (text-property-any (pos-bol) (pos-eol) 'fate-review-right t)))
       (should (equal (get-text-property (1- right) 'display)
                      `(space :align-to
@@ -130,18 +130,18 @@ Binary files /dev/null and b/pic.png differ
                 (re-search-forward re)
                 ;; Inside the right column, not merely at the end of the line.
                 (when right
-                  (re-search-forward "│ *[0-9]*│" (pos-eol))
+                  (re-search-forward "  *[0-9]* " (pos-eol))
                   (unless (eolp) (forward-char 1)))
                 (pcase-let ((`(,file ,side ,line) (fate/review--row (point))))
                   (list (plist-get file :path) side line))))
-      (should (equal (row "│keep") '("new name.el" old 10)))
-      (should (equal (row "│keep" t) '("new name.el" new 10)))
-      (should (equal (row "│(old)") '("new name.el" old 11)))
-      (should (equal (row "│(old)" t) '("new name.el" new 11)))
+      (should (equal (row " keep") '("new name.el" old 10)))
+      (should (equal (row " keep" t) '("new name.el" new 10)))
+      (should (equal (row " (old)") '("new name.el" old 11)))
+      (should (equal (row " (old)" t) '("new name.el" new 11)))
       ;; Only one side shows a line, so either column means that side.
-      (should (equal (row "│b") '("f.txt" old 2)))
-      (should (equal (row "│b" t) '("f.txt" old 2)))
-      (should (equal (row "^ +│ +│ +3│B2") '("f.txt" new 3)))
+      (should (equal (row " b") '("f.txt" old 2)))
+      (should (equal (row " b" t) '("f.txt" old 2)))
+      (should (equal (row "^ +  +  +3 B2") '("f.txt" new 3)))
       (goto-char (point-min))
       (should-not (fate/review--row (point)))
       (search-forward "my draft")
@@ -187,7 +187,7 @@ Binary files /dev/null and b/pic.png differ
                 ;; Both the old and the new place of the moved function.
                 (should (= 2 (seq-count (##string-match-p "a-function-that-moves" %)
                                         (split-string (mapconcat #'identity rows "\n")
-                                                      "│"))))
+                                                      " "))))
                 (should (seq-every-p (##memq 'ansi-color-faint (ensure-list %))
                                      (faces "a-function-that-moves")))
                 (should-not (seq-some (##memq 'ansi-color-faint (ensure-list %))
@@ -421,9 +421,11 @@ index 6c81b4d..0000000
   (goto-char (point-min))
   (re-search-forward re)
   (if right
-      (progn (end-of-line)
-             (search-backward "│")
-             (forward-char (if (eolp) 1 2)))
+      (let ((gutter nil) (pos (pos-bol)))
+        (while (setq pos (text-property-any pos (pos-eol) 'fate-review-code t))
+          (setq gutter pos pos (1+ pos)))
+        (goto-char gutter)
+        (forward-char (if (eolp) 1 2)))
     (goto-char (match-beginning 0))))
 
 (defmacro frv-test--with-review (&rest body)
@@ -524,7 +526,7 @@ a forge: requests end up in `frv-test--requests'."
                             (fate/review--tab-line)))
     (should (string-match-p "● Thread · al · 1 comment" (buffer-string)))
     ;; A comment on the right column is about the new line.
-    (frv-test--goto "│(setq more 3)" t)
+    (frv-test--goto " (setq more 3)" t)
     (fate/review-comment)
     (frv-test--write "a draft")
     (set-buffer review)
@@ -574,14 +576,14 @@ a forge: requests end up in `frv-test--requests'."
   (skip-unless frv-test--usable)
   (frv-test--with-review
     ;; The old side of a changed line, and three lines of the new side.
-    (frv-test--goto "│(setq value 1)")
+    (frv-test--goto " (setq value 1)")
     (forward-char 2)
     (fate/review-comment)
     (frv-test--write "old remark")
     (set-buffer review)
-    (frv-test--goto "│line 12" t)
+    (frv-test--goto " line 12" t)
     (push-mark (point) t t)
-    (frv-test--goto "│(setq more 3)" t)
+    (frv-test--goto " (setq more 3)" t)
     (activate-mark)
     (fate/review-comment)
     (with-current-buffer (frv-test--post-buffer)
@@ -638,7 +640,7 @@ line 12
   "A refused review loses neither the drafts nor the summary."
   (skip-unless frv-test--usable)
   (frv-test--with-review
-    (frv-test--goto "│(setq more 3)" t)
+    (frv-test--goto " (setq more 3)" t)
     (fate/review-comment)
     (frv-test--write "a draft")
     (set-buffer review)
@@ -654,7 +656,7 @@ line 12
     (set-buffer review)
     (should (= 1 (length (plist-get fate-review--store :drafts))))
     ;; The buffer still works: this used to fail on the unfetched threads.
-    (frv-test--goto "│line 12" t)
+    (frv-test--goto " line 12" t)
     (fate/review-comment)
     (with-current-buffer (seq-find (##string-match-p "review-[0-9a-f]"
                                                      (buffer-name %))
@@ -670,14 +672,14 @@ line 12
   (skip-unless frv-test--usable)
   (frv-test--with-review
     ;; Magit paints the current section, but here only the heading of a file.
-    (frv-test--goto "│(setq more 3)" t)
+    (frv-test--goto " (setq more 3)" t)
     (magit-section-update-highlight t)
     (should-not (overlays-at (point)))
     (should (overlays-at (oref (fate/review--file-section) start)))
     ;; Over several lines, a region is the lines of the side point is on.
-    (frv-test--goto "│line 12" t)
+    (frv-test--goto " line 12" t)
     (push-mark (point) t t)
-    (frv-test--goto "│(setq more 3)" t)
+    (frv-test--goto " (setq more 3)" t)
     (activate-mark)
     (should (equal (funcall region-extract-function nil)
                    "line 12\n(setq value 2)\n(setq more 3)"))
@@ -688,13 +690,13 @@ line 12
                                            (overlay-start ov) (overlay-end ov))))
                            (reverse magit-section--region-overlays))
                    '("line 12" "(setq value 2)" "(setq more 3)")))
-    (frv-test--goto "│(setq value 1)")
+    (frv-test--goto " (setq value 1)")
     (should (equal (funcall region-extract-function nil)
                    "line 12\n(setq value 1)"))
     ;; Within a line it is the text it covers, as anywhere.
     (push-mark (point) t t)
     (forward-char 5)
-    (should (equal (funcall region-extract-function nil) "│(set"))
+    (should (equal (funcall region-extract-function nil) " (set"))
     (fate/review--highlight-region (region-beginning) (region-end)
                                    (selected-window) nil)
     (should-not magit-section--region-overlays)
@@ -729,7 +731,7 @@ line 12
     (should (eq (keymap-lookup fate-review-mode-map "M-n")
                 'fate/review-next-file))
     ;; Changes are a key apart too, and point stays in its column.
-    (frv-test--goto "│line 10" t)
+    (frv-test--goto " line 10" t)
     (let ((column (current-column)))
       (execute-kbd-macro (kbd "n"))
       (should (equal (cdr (fate/review--row (point))) '(new 13)))
@@ -770,7 +772,7 @@ line 12
     (should (looking-at "○ M g.txt"))
     (should-error (fate/review-next-file) :type 'user-error)
     ;; Back to the heading of the file point is in, then to the one before.
-    (frv-test--goto "│here" t)
+    (frv-test--goto " here" t)
     (fate/review-previous-file)
     (should (looking-at "○ M g.txt"))
     (fate/review-previous-file)
@@ -1114,14 +1116,14 @@ pull-request as it is now, so that is what is shown once they are here."
                 :apihost "gitlab.com/api/v4" :githost "gitlab.com"))
     (setq review (fate/review pullreq))
     (set-buffer review)
-    (frv-test--goto "│(setq value 1)")
+    (frv-test--goto " (setq value 1)")
     (forward-char 2)
     (fate/review-comment)
     (frv-test--write "old remark")
     (set-buffer review)
-    (frv-test--goto "│line 12" t)
+    (frv-test--goto " line 12" t)
     (push-mark (point) t t)
-    (frv-test--goto "│(setq more 3)" t)
+    (frv-test--goto " (setq more 3)" t)
     (activate-mark)
     (fate/review-comment)
     (frv-test--write "range remark")
@@ -1234,7 +1236,7 @@ pull-request as it is now, so that is what is shown once they are here."
                 ((symbol-function 'read-multiple-choice)
                  (lambda (_prompt choices &rest _) (assq ?c choices))))
         (dolist (remark '("one" "two" "three"))
-          (frv-test--goto "│(setq more 3)" t)
+          (frv-test--goto " (setq more 3)" t)
           (fate/review-comment)
           (frv-test--write remark)
           (set-buffer review))
@@ -1264,7 +1266,7 @@ pull-request as it is now, so that is what is shown once they are here."
     (set-buffer review)
     (let ((notes "/projects/:project/merge_requests/:number/draft_notes"))
       (dolist (remark '("first" "second"))
-        (frv-test--goto "│(setq more 3)" t)
+        (frv-test--goto " (setq more 3)" t)
         (fate/review-comment)
         (frv-test--write remark)
         (set-buffer review))
@@ -1310,7 +1312,7 @@ pull-request as it is now, so that is what is shown once they are here."
     (fate/review-refresh)
     (let ((wide fate-review--width)
           (timers (copy-sequence timer-idle-list)))
-      (frv-test--goto "│(setq more 3)" t)
+      (frv-test--goto " (setq more 3)" t)
       (should (> (current-column) 90))
       (fate/review--fit (selected-window))
       (should (equal timer-idle-list timers)) ;nothing to do
@@ -1332,7 +1334,7 @@ pull-request as it is now, so that is what is shown once they are here."
   (skip-unless frv-test--usable)
   (frv-test--with-review
     ;; Viewed: folded, counted, remembered, and moved on to the next file.
-    (frv-test--goto "│(setq value 2)" t)
+    (frv-test--goto " (setq value 2)" t)
     (fate/review-toggle-viewed)
     (should (looking-at "○ M g.txt"))
     (should (string-match-p "viewed 1/2" (fate/review--tab-line)))
@@ -1373,14 +1375,14 @@ pull-request as it is now, so that is what is shown once they are here."
                                      'line-prefix)))
     ;; The new side is the real file, since this worktree has the head
     ;; checked out; the old side is a blob of the merge base.
-    (frv-test--goto "│(setq more 3)" t)
+    (frv-test--goto " (setq more 3)" t)
     (fate/review-visit)
     (should (equal buffer-file-name (expand-file-name "f.el" dir)))
     (should (= (line-number-at-pos) 14))
     (should (eq (window-buffer) (current-buffer)))
     (should (one-window-p))
     (set-buffer review)
-    (frv-test--goto "│(setq value 1)")
+    (frv-test--goto " (setq value 1)")
     (forward-char 2)
     (fate/review-visit)
     (should-not buffer-file-name)
