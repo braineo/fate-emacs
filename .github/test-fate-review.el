@@ -1473,6 +1473,16 @@ fontified once."
       ;; Removed b was moved, added B not.
       (should (equal (nth 5 (nth 2 (car (fate/review--compare file (list old new)))))
                      '(t))))
+    ;; A raw byte, of text not valid in its encoding, is one character
+    ;; to codediff too: what changed after it is marked, not before.
+    (let* ((raw (lambda (s) (decode-coding-string s 'utf-8)))
+           (row (seq-find #'caddr (cdar (fate/review--compare
+                                         file (list (funcall raw "\251a\n")
+                                                    (funcall raw "\251b\n")))))))
+      (should-not (memq 'fate-review-added-refine
+                        (ensure-list (get-text-property 0 'font-lock-face (nth 4 row)))))
+      (should (memq 'fate-review-added-refine
+                    (ensure-list (get-text-property 1 'font-lock-face (nth 4 row))))))
     ;; And what git shows, which can be commented on.
     (puthash '(old . 7) '(?\s 7 7 "g") lines)
     (let* ((hunks (fate/review--compare
