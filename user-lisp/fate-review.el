@@ -603,7 +603,9 @@ Do not wait for them.  If they cannot be had, call FAIL with the error.
 Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
 :line, which is nil unless the thread is on the current diff,
 :orig-line, :start-line if it is about several lines, :hunk and
-:comments, a list of (AUTHOR CREATED BODY).")
+:comments, a list of (AUTHOR CREATED BODY).  :plain is non-nil for a
+comment on the whole pull request, which cannot be resolved; one
+without :reply-id cannot be replied to either.")
 
 (cl-defmethod fate/review--threads ((repo forge-github-repository)
                                     pullreq then fail)
@@ -619,7 +621,10 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
          id isResolved path diffSide line originalLine startLine
          (comments
           [(:edges t)]
-          databaseId (author login) body createdAt diffHunk)))))
+          databaseId (author login) body createdAt diffHunk))
+        (comments
+         [(:edges t)]
+         id (author login) body createdAt))))
     `((owner . ,(oref repo owner))
       (name . ,(oref repo name))
       (number . ,(oref pullreq number)))
@@ -634,25 +639,32 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
                              .repository.pullRequest.headRefOid)
         (funcall
          then
-         (mapcar
-          (lambda (thread)
-            (let ((comments (alist-get 'comments thread)))
-              (let-alist thread
-                (list :id .id
-                      :reply-id (alist-get 'databaseId (car comments))
-                      :resolved .isResolved
-                      :path .path
-                      :side (if (equal .diffSide "LEFT") 'old 'new)
-                      :line .line
-                      :orig-line .originalLine
-                      :start-line .startLine
-                      :hunk (alist-get 'diffHunk (car comments))
-                      :comments
-                      (mapcar (lambda (comment)
-                                (let-alist comment
-                                  (list .author.login .createdAt .body)))
-                              comments)))))
-          .repository.pullRequest.reviewThreads))))))
+         (nconc
+          (mapcar
+           (lambda (comment)
+             (let-alist comment
+               (list :id .id :plain t
+                     :comments (list (list .author.login .createdAt .body)))))
+           .repository.pullRequest.comments)
+          (mapcar
+           (lambda (thread)
+             (let ((comments (alist-get 'comments thread)))
+               (let-alist thread
+                 (list :id .id
+                       :reply-id (alist-get 'databaseId (car comments))
+                       :resolved .isResolved
+                       :path .path
+                       :side (if (equal .diffSide "LEFT") 'old 'new)
+                       :line .line
+                       :orig-line .originalLine
+                       :start-line .startLine
+                       :hunk (alist-get 'diffHunk (car comments))
+                       :comments
+                       (mapcar (lambda (comment)
+                                 (let-alist comment
+                                   (list .author.login .createdAt .body)))
+                               comments)))))
+           .repository.pullRequest.reviewThreads)))))))
 
 (cl-defmethod fate/review--threads ((_ forge-gitlab-repository)
                                     pullreq then fail)
@@ -670,9 +682,13 @@ Keys are :id, :reply-id, :resolved, :path, :side (`old' or `new'),
           (let ((notes (seq-remove (##alist-get 'system %)
                                    (alist-get 'notes discussion))))
             (let-alist (car notes)
-              (and-let* ((_ .resolvable)
+              ;; A plain comment is not resolvable, but is still shown.
+              (and-let* ((_ (or .resolvable
+                                (and notes (alist-get 'individual_note
+                                                      discussion))))
                          (line (or .position.new_line .position.old_line t)))
                    (list (list :id (alist-get 'id discussion)
+                               :plain (not .resolvable)
                                :reply-id (alist-get 'id discussion)
                                :resolved .resolved
                                :path .position.new_path
@@ -2072,6 +2088,8 @@ line at point or on the lines in the region, on the side point is on."
        (fate/review--edit-draft (cddr thread) "Draft comment"))
       ((plist-get thread :reply-draft)
        (fate/review--edit-draft (plist-get thread :reply-draft) "Draft reply"))
+      ((and thread (not (plist-get thread :reply-id)))
+       (user-error "This comment cannot be replied to here"))
       (thread
        (fate/review--edit-draft
         (list :id (forge--uuid) :thread (plist-get thread :id)
@@ -2273,6 +2291,8 @@ submit again later"))
   (let ((thread (fate/review--thread-at-point)))
     (when (or (not thread) (plist-get thread :draft))
       (user-error "No review thread at point"))
+    (when (plist-get thread :plain)
+      (user-error "A plain comment cannot be resolved"))
     (fate/review--resolve (forge-get-repository forge-buffer-topic)
                           forge-buffer-topic thread
                           (not (plist-get thread :resolved)))
