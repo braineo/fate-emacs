@@ -147,7 +147,7 @@ Such a line is shown all the same, and can be commented on."
 (defvar-local fate-review--width nil "Width the diffs were rendered at.")
 (defvar-local fate-review--rendered nil "Hash table of rendered diffs.")
 (defvar-local fate-review--compared nil
-  "Weak hash table from a file to what codediff said of it, at any width.")
+  "Hash table of what codediff said of the files, at any width.")
 (defvar-local fate-review--where nil "What point was on before a refresh.")
 (defvar-local fate-review--winconf nil "Window configuration to go back to.")
 (defvar-local fate-review--pending 'unset
@@ -458,29 +458,68 @@ See `fate/review--delta'; `fate/review-renderer' says which lays it out."
     (fate/review--delta file)))
 
 (defun fate/review--compared (file)
-  "Return what `fate/review--compare' says of FILE, which a resize keeps."
-  (with-memoization (gethash file (with-memoization fate-review--compared
-                                    (make-hash-table :test #'eq :weakness 'key)))
+  "Return what `fate/review--compare' says of FILE, which a resize keeps.
+A refresh parses the diff anew, so it is kept by what it depends on."
+  (with-memoization
+      (gethash (list (plist-get file :path) (plist-get file :old-path)
+                     (oref forge-buffer-topic base-rev)
+                     (oref forge-buffer-topic head-rev)
+                     fate/review-context fate/review-ignore-whitespace)
+               (with-memoization fate-review--compared
+                 (make-hash-table :test #'equal)))
     (fate/review--compare file)))
 
 (defun fate/review--texts (file)
-  "Return the old and the new text of FILE, as the forge compares them."
-  (let* ((pullreq forge-buffer-topic)
-         (head (oref pullreq head-rev))
-         ;; With the rendered diffs, which go when the commits move.
-         (base (with-memoization (gethash :merge-base fate-review--rendered)
-                 (magit-git-string "merge-base" (oref pullreq base-rev) head))))
-    (cl-flet ((show (rev path)
-                (with-temp-buffer
-                  (let ((coding-system-for-read 'utf-8))
-                    (magit-git-insert "cat-file" "-p" (concat rev ":" path)))
-                  (buffer-string))))
-      (list (if (equal (plist-get file :status) "A")
-                ""
-              (show base (plist-get file :old-path)))
-            (if (equal (plist-get file :status) "D")
-                ""
-              (show head (plist-get file :path)))))))
+  "Return the old and the new text of FILE, as the forge compares them.
+Those of the files shown after it come along: git takes longer to start
+than to read a file."
+  (or (plist-get file :texts)
+      (let* ((pullreq forge-buffer-topic)
+             (head (oref pullreq head-rev))
+             ;; With the rendered diffs, which go when the commits move.
+             (base (with-memoization (gethash :merge-base fate-review--rendered)
+                     (magit-git-string "merge-base" (oref pullreq base-rev)
+                                       head)))
+             (files (cons file
+                          (take 20 (seq-remove
+                                    (##or (plist-get % :texts)
+                                          (plist-get % :binary)
+                                          (plist-get % :submodule)
+                                          (fate/review--viewed-p %)
+                                          (fate/review--fold-reason %))
+                                    (cdr (memq file fate-review--files))))))
+             (texts (fate/review--blobs
+                     (mapcan (##list (and (not (equal (plist-get % :status) "A"))
+                                          (concat base ":" (plist-get % :old-path)))
+                                     (and (not (equal (plist-get % :status) "D"))
+                                          (concat head ":" (plist-get % :path))))
+                             files))))
+        (dolist (file files)
+          ;; Kept with the file, which a refresh makes anew.
+          (nconc file (list :texts (list (or (pop texts) "") (or (pop texts) "")))))
+        (plist-get file :texts))))
+
+(defun fate/review--blobs (objects)
+  "Return the contents of OBJECTS, each REV:PATH or nil, nil if missing."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert (encode-coding-string
+             (mapconcat (##concat (or % "") "\n") objects) 'utf-8))
+    (let ((coding-system-for-read 'binary)
+          (coding-system-for-write 'binary))
+      (call-process-region (point-min) (point-max) magit-git-executable
+                           t t nil "cat-file" "--batch"))
+    (goto-char (point-min))
+    (mapcar (lambda (_)
+              (if (looking-at "[0-9a-f]+ blob \\([0-9]+\\)\n")
+                  (let ((beg (match-end 0))
+                        (size (string-to-number (match-string 1))))
+                    (goto-char (+ beg size 1))
+                    (decode-coding-string (buffer-substring beg (+ beg size))
+                                          'utf-8))
+                (forward-line)
+                nil))
+            objects)))
 
 (defun fate/review--compare (file &optional texts)
   "Return the hunks of FILE as codediff sees them, of TEXTS if given.
@@ -599,14 +638,15 @@ empty line codediff sees after a final newline, which git does not."
                     hunks)))
 
 (defun fate/review--mode (path)
-  "Return the major mode for a file at PATH, as `set-auto-mode' finds it."
-  (let ((mode 'fundamental-mode))
-    ;; Only what it would turn on: turning a mode on takes its time.
-    (cl-letf (((symbol-function 'set-auto-mode-0)
-               (lambda (found &rest _) (setq mode found))))
-      (with-temp-buffer
-        (let ((buffer-file-name (expand-file-name path)))
-          (ignore-errors (set-auto-mode)))))
+  "Return the major mode for a file at PATH, by `auto-mode-alist'."
+  ;; ponytail: regexps only, not the functions in it, which may load a
+  ;; package to answer (go-mode's does, in 60 ms), nor the contents
+  ;; of the file; use `set-auto-mode' if a review ever needs those.
+  (let* ((mode (cdr (seq-find (##and (stringp (car %))
+                                     (string-match-p (car %) path))
+                              auto-mode-alist)))
+         ;; (REGEXP FUNCTION NON-NIL) is for a suffix such as .gz.
+         (mode (or (and (functionp mode) mode) 'fundamental-mode)))
     (if (fboundp 'major-mode-remap) (major-mode-remap mode) mode)))
 
 (defun fate/review--add-face (beg end face &optional object)
