@@ -49,7 +49,16 @@
   :ensure nil
   :mode ("\\.md\\'")
   :hook (markdown-ts-mode . fate-currency-hover-mode)
-  :bind (:map markdown-ts-mode-map ("C-c C-l" . apheleia-format-buffer)))
+  :bind (:map markdown-ts-mode-map ("C-c C-l" . apheleia-format-buffer))
+  :config
+  ;; The inline parser only covers `inline' nodes, which table cells lack,
+  ;; so `code', links and emphasis in tables go unparsed; parse cells too.
+  (advice-add 'markdown-ts--range-settings :filter-return
+              (lambda (rules)
+                (append rules
+                        (treesit-range-rules
+                         :embed 'markdown-inline :host 'markdown :local t
+                         '((pipe_table_cell) @markdown-inline))))))
 
 (use-package markdown-toc
   :defer)
