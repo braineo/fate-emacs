@@ -87,11 +87,20 @@
   (transient-append-suffix 'forge-dispatch "v p"
     '("v r" "review" fate/review))
 
+  ;; Write posts in `markdown-ts-mode', as other markdown is, instead of
+  ;; Forge's `gfm-mode', which colours "Note: text" in a code block as
+  ;; YAML metadata.
+  (require 'markdown-ts-mode)
+  (define-derived-mode forge-post-mode markdown-ts-mode "Forge-Post"
+    "Major mode for editing topic posts."
+    :interactive nil)
+
   ;; Add user name highlight
   (font-lock-add-keywords 'forge-post-mode
    '(("\\(?:^\\|[^[:alnum:]]\\)\\(@[[:alnum:]._-]+\\)" 1 'markdown-link-face)))
   :custom
   (forge-post-mode-hook '(visual-line-mode
+                           lsp-bridge-mode
                            fate/forge-user-reference-setup
                            fate/review-image-setup) "exclude flyspell since jinx is running."))
 
