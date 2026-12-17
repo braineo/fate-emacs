@@ -1613,14 +1613,30 @@ for `fate/review--peek' to show them."
                                 'fate-review-picture what)))))
       (fate/review--wrap (buffer-string) width))))
 
-(defun fate/review--insert-comment (author note body width &optional repo)
+(defun fate/review--insert-comment (author note body width &optional repo old)
   "Insert the comment BODY by AUTHOR, with NOTE, no wider than WIDTH.
-Its pictures are marked if REPO, where they are from, is given."
+Its pictures are marked if REPO, where they are from, is given.
+Its suggestions are shown as a diff, of the lines that OLD returns;
+OLD is called with the lines above and below the one commented on
+that the fence names, as Gitlab's ```suggestion:-1+0 does, or nil."
   (insert (propertize author 'font-lock-face 'forge-post-author)
-          " "
-          note
-          "\n"
-          (fate/review--markdown body width repo)
+          " " note "\n"
+          (fate/review--markdown
+           (replace-regexp-in-string
+            "^```suggestion\\(?::-\\([0-9]+\\)\\+\\([0-9]+\\)\\)?[ \t]*\n\
+\\(\\(?:.*\n\\)*?\\)```"
+            (lambda (fence)
+              (let ((above (match-string 1 fence))
+                    (below (match-string 2 fence))
+                    (new (match-string 3 fence)))
+                (concat "```diff\n"
+                        (mapconcat (##concat "-" % "\n")
+                                   (and old (funcall old (and above (string-to-number above))
+                                                     (and below (string-to-number below)))))
+                        (mapconcat (##concat "+" % "\n") (string-lines new))
+                        "```")))
+            body t t)
+           width repo)
           "\n\n"))
 
 (defun fate/review--indented (prefix fn)
@@ -1685,6 +1701,28 @@ From its rule on, to the edge of the window, not under its indentation."
                                     (resolved 'shadow)
                                     ('magit-section-heading)))))
          (width (max 20 (- (or fate-review--width 80) (length prefix) 1)))
+         ;; The lines a suggestion replaces: those the fence names, or
+         ;; else on Github all the thread is about, on Gitlab its last.
+         ;; The file is looked up here: OLD is called in the temporary
+         ;; buffer of `fate/review--indented', which has no files.
+         (file (fate/review--item-file thread))
+         (old (lambda (above below)
+                (and-let* ((file)
+                           (_(eq (plist-get thread :side) 'new))
+                           (line (plist-get thread :line))
+                           (lines
+                            (cl-loop
+                             for n from (cond
+                                         (above (- line above))
+                                         ((cl-typep repo 'forge-gitlab-repository)
+                                          line)
+                                         ((or (plist-get thread :start-line)
+                                              (nth 2 (plist-get thread :start))
+                                              line)))
+                             to (+ line (or below 0))
+                             collect (nth 3 (gethash (cons 'new n)
+                                                     (plist-get file :lines))))))
+                  (and (not (memq nil lines)) lines))))
          (beg (point)))
     (magit-insert-section (fate-review-thread-section
                            thread (and resolved (not reply)))
@@ -1734,10 +1772,10 @@ From its rule on, to the edge of the window, not under its indentation."
              (or author "(ghost)")
              (propertize (format-time-string "%F %R" (date-to-time created))
                          'font-lock-face 'forge-post-date)
-             body width repo))
+             body width repo old))
           (when-let* ((mine (or reply (and draft thread))))
             (fate/review--insert-comment "you" unsent (plist-get mine :body)
-                                         width repo))))))
+                                         width repo old))))))
     (fate/review--card beg (point))))
 
 (defun fate/review--insert-file (file items hide)
