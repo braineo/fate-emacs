@@ -25,7 +25,14 @@
 ;;; Code:
 
 (use-package flycheck
-  :hook (after-init . global-flycheck-mode)
+  ;; Our fork carries flycheck/flycheck#2437, #2438 and #2439 for the
+  ;; `below' annotations: plain to the window edge under `hl-line', lined
+  ;; up under their error's column, and tied to it with rails.
+  ;; ponytail: back to MELPA once all three are merged upstream.
+  :vc (:url "https://github.com/braineo/flycheck"
+       :branch "annotate-fixes")
+  :hook ((after-init . global-flycheck-mode)
+         (flycheck-mode . flycheck-annotate-mode))
   :commands (flycheck-add-mode)
   :config
   (flycheck-def-executable-var qt-qmllint "qmllint")
@@ -46,23 +53,6 @@ See URL `https://doc.qt.io/qt-6/qtquick-tool-qmllint.html'."
   (flycheck-indication-mode 'right-fringe)
   (flycheck-emacs-lisp-load-path 'inherit)
   (flycheck-check-syntax-automatically '(save idle-change mode-enabled)))
-
-(use-package flycheck-posframe
-  :commands (flycheck-posframe--pad-icon)
-  :after flycheck
-  :hook (flycheck-mode . flycheck-posframe-mode)
-  :custom (flycheck-posframe-position 'frame-top-right-corner)
-  :config
-  (defun flycheck-posframe--pad-icon (icon)
-    (concat icon " "))
-  (with-eval-after-load 'nerd-icons
-    (setq
-      flycheck-posframe-info-prefix (flycheck-posframe--pad-icon (nerd-icons-codicon "nf-cod-info"))
-      flycheck-posframe-warning-prefix (flycheck-posframe--pad-icon (nerd-icons-codicon "nf-cod-warning"))
-      flycheck-posframe-error-prefix (flycheck-posframe--pad-icon (nerd-icons-codicon "nf-cod-error"))))
-  (set-face-attribute 'flycheck-posframe-info-face nil :inherit 'success :foreground (face-attribute 'success :foreground))
-  (set-face-attribute 'flycheck-posframe-warning-face nil :inherit 'warning)
-  (set-face-attribute 'flycheck-posframe-error-face nil :inherit 'error))
 
 (use-package flycheck-rust
   :after rust-mode
