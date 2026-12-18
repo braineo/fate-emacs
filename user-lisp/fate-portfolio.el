@@ -986,8 +986,7 @@ For someone already on it, change the effort; an empty one takes them off."
     (fate-portfolio-panel-mode 1)))
 
 (defun fate/portfolio-update-here ()
-  "File a dated line under the initiative.
-From the menu away from one, ask which initiative."
+  "File a dated line under the initiative."
   (interactive)
   (fate/portfolio--ensure-target)
   (let ((fate-portfolio--capture-at fate-portfolio--target)
@@ -1011,8 +1010,9 @@ From the menu away from one, ask which initiative."
 ;;;###autoload (autoload 'fate/portfolio-menu "fate-portfolio" nil t)
 (transient-define-prefix fate/portfolio-menu ()
   "Set the fields of the initiative at point or on this panel row.
-Away from one it offers what is about the whole portfolio: an update
-on an initiative picked by name, the panel and the review."
+Under it, apart, is what is about the whole portfolio: the review, an
+update on an initiative picked by name and the panel.  Away from an
+initiative only that part shows."
   [:if fate/portfolio--target-p
    :description
    (lambda ()
@@ -1044,14 +1044,21 @@ on an initiative picked by name, the panel and the review."
     ("d" fate/portfolio-set-deadline :transient t
      :description (lambda () (fate/portfolio--field-of "Deadline" "DEADLINE")))]]
   [:class transient-row
+   :if fate/portfolio--target-p
+   ("u" "Write an update" fate/portfolio-update-here
+    :if-not fate/portfolio--walking-p)
+   ("u" "Write a line, next" fate/portfolio-walk-write
+    :if fate/portfolio--walking-p)]
+  [:class transient-row
+   :description "Portfolio"
    :if-not fate/portfolio--walking-p
-   ("u" "Write an update" fate/portfolio-update-here)
-   ("v" "View panel" fate/portfolio-show-panel)
    ("R" "Review all" fate/portfolio-review)
+   ("U" "Update by name" fate/portfolio-update)
+   ("v" "View panel" fate/portfolio-show-panel)
    ("q" "Done" transient-quit-one)]
   [:class transient-row
+   :description "Portfolio"
    :if fate/portfolio--walking-p
-   ("u" "Write a line, next" fate/portfolio-walk-write)
    ("n" "Next" fate/portfolio-walk-next)
    ("q" "Stop the review" fate/portfolio-walk-stop)]
   (interactive)
