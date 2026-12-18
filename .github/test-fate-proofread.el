@@ -1,7 +1,7 @@
-;;; test-fate-prose.el --- Tests for fate-prose -*- lexical-binding: t; -*-
+;;; test-fate-proofread.el --- Tests for fate-proofread -*- lexical-binding: t; -*-
 
 ;; Run with `make test'.  The model is not called: the tests give the
-;; corrections it would make to the part of fate-prose that needs
+;; corrections it would make to the part of fate-proofread that needs
 ;; neither it nor flycheck.  The Markdown ones are skipped when its
 ;; grammars are not installed, but not in CI, which installs them.
 
@@ -12,12 +12,12 @@
 (let ((dir (file-name-directory (or load-file-name buffer-file-name))))
   (add-to-list 'load-path (expand-file-name "../user-lisp" dir))
   (add-to-list 'treesit-extra-load-path (expand-file-name "../tree-sitter" dir)))
-(let ((load-prefer-newer t)) (require 'fate-prose-text))
+(let ((load-prefer-newer t)) (require 'fate-proofread-text))
 (defconst fpr-test--markdown
   (and (treesit-language-available-p 'markdown)
        (treesit-language-available-p 'markdown-inline)))
 (when (and (getenv "CI") (not fpr-test--markdown))
-  (error "fate-prose's tests need the Markdown grammars"))
+  (error "fate-proofread's tests need the Markdown grammars"))
 
 (defun fpr-test--fixes (text correction &optional kind)
   "Return the fixes CORRECTION makes to TEXT of KIND, as \"old → new\"."
@@ -25,7 +25,7 @@
     (insert text)
     (mapcar (pcase-lambda (`(,start ,stop ,suggestion))
               (format "%s → %s" (buffer-substring start stop) suggestion))
-            (fate-prose--edits (point-min) (point-max) correction
+            (fate-proofread--edits (point-min) (point-max) correction
                                (or kind 'paragraph) nil))))
 
 (defun fpr-test--pieces (text &optional org)
@@ -34,7 +34,7 @@ TEXT is Markdown, or Org if ORG.  PROTECTED lists its syntax."
   (with-temp-buffer
     (insert text)
     (when org (org-mode))
-    (cl-loop for (beg end kind syntax) in (fate-prose--pieces)
+    (cl-loop for (beg end kind syntax) in (fate-proofread--pieces)
              collect (list kind
                            (buffer-substring beg end)
                            (mapcar (pcase-lambda (`(,b . ,e)) (buffer-substring b e))
@@ -97,9 +97,9 @@ TEXT is Markdown, or Org if ORG.  PROTECTED lists its syntax."
                  '("teh → the"))))
 
 (ert-deftest fpr-test-answer ()
-  (should (equal (fate-prose--answer "<text>\nThe cat.\n</text>" "Teh cat.")
+  (should (equal (fate-proofread--answer "<text>\nThe cat.\n</text>" "Teh cat.")
                  "The cat."))
-  (should-not (fate-prose--answer "The  cat." "The cat.")))
+  (should-not (fate-proofread--answer "The  cat." "The cat.")))
 
 ;;;; Markdown
 
@@ -185,4 +185,4 @@ src_elisp{(teh)} and {{{mac}}}, as noted[fn:1] in [fn::teh note].
                  '("*" "=code=" "*" "[[https://x.org][" "]]" "<2026-05-22 Fri>"
                    "src_elisp{(teh)}" "{{{mac}}}" "[fn:1]" "[fn::" "]"))))
 
-;;; test-fate-prose.el ends here
+;;; test-fate-proofread.el ends here

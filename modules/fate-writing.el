@@ -92,12 +92,25 @@
   :commands (fate-portfolio-mode fate-portfolio-panel-mode fate/portfolio-update
              fate/portfolio-menu))
 
-;; Grammar by a local model, see user-lisp/fate-prose.el.  Runs on save
-;; and after a pause in typing; C-c ! f applies a fix.
-(use-package fate-prose
+;; Proofreading, the checker `fate-proofread': grammar and wrong words
+;; in Markdown and Org, C-c ! f applying a fix.  By a local model
+;; through gptel (user-lisp/fate-proofread-model.el), on save and after
+;; a pause in typing; on macOS by the system checker instead
+;; (user-lisp/fate-proofread-system.el), off until
+;; M-x fate-proofread-system-download.  Spelling stays with jinx, whose
+;; enchant uses AppleSpell first by ~/.config/enchant/enchant.ordering.
+(use-package fate-proofread-model
   :ensure nil
+  :unless (eq system-type 'darwin)
   :after flycheck
   :demand t)
+
+(use-package fate-proofread-system
+  :ensure nil
+  :if (eq system-type 'darwin)
+  :after flycheck
+  :demand t
+  :commands fate-proofread-system-download)
 
 (use-package pele
   :vc (:url "https://github.com/LuciusChen/pele.el")

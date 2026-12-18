@@ -1,7 +1,7 @@
 ;;; install-grammars.el --- Grammars the tests need in CI -*- lexical-binding: t; -*-
 
 ;; Run with `emacs --batch -l .github/ci/install-grammars.el'.
-;; fate-prose finds the prose of Markdown with its grammars.
+;; fate-proofread finds the prose of Markdown with its grammars.
 
 ;;; Code:
 
