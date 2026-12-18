@@ -187,8 +187,15 @@ positions in STRING plus OFFSET."
           ;; a link's target, but not its text: [text](url "title"),
           ;; [text][label]
           (seq "](" (*? (not (any "\n"))) ")")
-          (seq "][" (*? (not (any "]\n"))) "]")))
-  "As `fate-prose--verbatim', with the targets of Markdown's links.")
+          (seq "][" (*? (not (any "]\n"))) "]")
+          ;; a footnote's marker, where it is used and where it is
+          ;; defined: [^1], [^note]:
+          (seq "[^" (+ (not (any "]\n"))) "]" (opt ":"))
+          ;; HTML: a comment, and a tag but not the text between tags
+          (seq "<!--" (*? anything) "-->")
+          (seq "<" (opt "/") alpha (*? (not (any "<>\n"))) ">")))
+  "As `fate-prose--verbatim', with Markdown's link targets, footnote
+markers and HTML.")
 
 (defconst fate-prose--org-verbatim
   (rx (or (regexp fate-prose--verbatim)
