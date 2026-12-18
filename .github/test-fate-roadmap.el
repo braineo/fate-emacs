@@ -111,6 +111,7 @@ Not an initiative.
 :PROPERTIES:
 :ASSIGNEE: Ann
 :EFFORT:   1m
+:HEALTH:   At-Risk
 :END:
 <2020-01-01 Wed> Kicked off
 *** IMPLEMENT Part one
@@ -148,6 +149,14 @@ DEADLINE: <2030-06-30 Sun>
       (let ((calm (seq-find (lambda (item) (equal (plist-get item :title) "Calm")) items)))
         (should (equal (plist-get calm :note) "Fine"))
         (should (> (plist-get calm :age) 0)))
+      ;; Big's health is its own: Part one is not at risk for it.
+      (should (equal (plist-get (seq-find (lambda (item)
+                                            (equal (plist-get item :title) "Part one"))
+                                          items)
+                                :state)
+                     'ok))
+      ;; The counts are of wholes: Big once, not once per part.
+      (should (equal (mapcar #'cadr (fate/roadmap-tiles model)) '(2 1 0 1 0 0)))
       ;; Load is each initiative's own share, not counted twice.
       (should (equal (mapcar (lambda (person)
                                (list (car person) (fate/roadmap-effort (cadr person))))

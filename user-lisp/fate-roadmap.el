@@ -4,7 +4,7 @@
 
 ;; A roadmap is an Org outline: an initiative is a heading with a TODO
 ;; keyword (its phase), ASSIGNEE and EFFORT properties, an optional
-;; HEALTH, and dated lines in its body ("<2026-10-13 Tue> Green light").
+;; HEALTH of its own, not its parent's, and dated lines in its body ("<2026-10-13 Tue> Green light").
 ;; ASSIGNEE is the one person directly responsible, the DRI, and EFFORT
 ;; is that person's share.  Whoever else works on it is in TEAM, with
 ;; their own effort: ":TEAM: Zhangxi 3m, Liying 2w".
@@ -82,9 +82,9 @@
 
 ;;; Reading the outline
 
-(defun fate/roadmap--prop (name &optional inherit)
+(defun fate/roadmap--prop (name)
   "Property NAME of the entry at point, nil when blank."
-  (let ((value (org-entry-get nil name inherit)))
+  (let ((value (org-entry-get nil name)))
     (and value (not (string-blank-p value)) value)))
 
 (defun fate/roadmap--minutes (effort)
@@ -142,7 +142,7 @@ its own, not one from an initiative under it."
               (setq noted date note text))))))
     (list :title (substring-no-properties (org-get-heading t t t t))
           :phase (org-get-todo-state)
-          :health (fate/roadmap--prop "HEALTH" t)
+          :health (fate/roadmap--prop "HEALTH")
           :owner owner
           :shares (append (and owner (list (cons owner own))) team)
           :effort (apply #'+ own (mapcar #'cdr team))
@@ -317,10 +317,17 @@ Effort is the total and is spread evenly from start to deadline.  Gives
                            months)))))))
     (sort loads :key (lambda (load) (apply #'max (cdr load))) :reverse t)))
 
-(defun fate/roadmap-count (model state)
-  "Number of initiatives of MODEL in STATE."
-  (seq-count (lambda (item) (eq (plist-get item :state) state))
-             (plist-get model :items)))
+(defun fate/roadmap-count (model test)
+  "Number of top-level initiatives of MODEL where TEST holds of a part.
+TEST is called on each initiative; a whole counts once, however many of
+its parts, itself included, it holds of."
+  (let (whole hits)
+    (dolist (item (plist-get model :items))
+      (when (zerop (plist-get item :depth))
+        (setq whole item))
+      (when (and (funcall test item) (not (memq whole hits)))
+        (push whole hits)))
+    (length hits)))
 
 ;;; Wording and colours
 
@@ -356,16 +363,17 @@ How long a month and a day are is the outline's own `org-duration-units'."
           (deadline (concat "by " (funcall month deadline))))))
 
 (defun fate/roadmap-tiles (model)
-  "The counts at the top of the panel, as (LABEL COUNT STATE)."
+  "The counts at the top of the panel, as (LABEL COUNT STATE).
+Each counts top-level initiatives, by what any part of them is."
   (let ((count (lambda (&rest states)
-                 (apply #'+ (mapcar (lambda (state) (fate/roadmap-count model state))
-                                    states)))))
+                 (fate/roadmap-count
+                  model (lambda (item) (memq (plist-get item :state) states))))))
     `(("Active" ,(funcall count 'blocked 'risk 'unowned 'stale 'ok) ok)
       ("Blocked" ,(funcall count 'blocked) blocked)
       ("At risk" ,(funcall count 'risk) risk)
       (,(format "Quiet %dd" fate-roadmap-stale-days) ,(funcall count 'stale) stale)
       ("No DRI" ,(funcall count 'unowned) unowned)
-      ("Overdue" ,(seq-count #'fate/roadmap-overdue-p (plist-get model :items))
+      ("Overdue" ,(fate/roadmap-count model #'fate/roadmap-overdue-p)
        blocked))))
 
 (defun fate/roadmap-color (state)
@@ -829,7 +837,6 @@ are its own."
                            ("EFFORT_ALL" . "1d 2d 3d 1w 2w 1m 2m 3m 4m 5m"))
    org-columns-default-format
    "%ITEM(Initiative) %10TODO(Phase) %EFFORT(Effort){:} %HEALTH(Health) %ASSIGNEE(DRI)"
-   org-use-property-inheritance '("HEALTH")
    org-duration-format '(("d" . nil) ("h" . nil)))
   ;; Org has read its keywords already, and reads the phases from the
   ;; global value alone; read them again with ours in its place.
@@ -980,11 +987,11 @@ For someone already on it, change the effort; an empty one takes them off."
               (propertize value 'face 'transient-value)
             (propertize "–" 'face 'transient-inactive-value))))
 
-(defun fate/roadmap--field-of (label property &optional inherit)
+(defun fate/roadmap--field-of (label property)
   "The menu line of the field LABEL, kept in PROPERTY of the initiative."
   (fate/roadmap--field
    label (org-with-point-at fate-roadmap--target
-           (when-let* ((value (fate/roadmap--prop property inherit)))
+           (when-let* ((value (fate/roadmap--prop property)))
              (string-trim value "<" ">")))))
 
 ;;;###autoload (autoload 'fate/roadmap-menu "fate-roadmap" nil t)
@@ -999,7 +1006,7 @@ For someone already on it, change the effort; an empty one takes them off."
     ("p" fate/roadmap-set-phase
      :description (lambda () (fate/roadmap--field-of "Phase" "TODO")))
     ("h" fate/roadmap-set-health :transient t
-     :description (lambda () (fate/roadmap--field-of "Health" "HEALTH" t)))]
+     :description (lambda () (fate/roadmap--field-of "Health" "HEALTH")))]
    ["People"
     ("o" fate/roadmap-set-owner :transient t
      :description (lambda () (fate/roadmap--field-of "DRI" "ASSIGNEE")))
