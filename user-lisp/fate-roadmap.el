@@ -5,7 +5,8 @@
 ;; A roadmap is an Org outline: an initiative is a heading with a TODO
 ;; keyword (its phase), ASSIGNEE and EFFORT properties, an optional
 ;; HEALTH, and dated lines in its body ("<2026-10-13 Tue> Green light").
-;; A child tagged `role' is one more person's share of the work.
+;; ASSIGNEE is the one person directly responsible, the DRI; whoever
+;; helps is not planned here.
 ;;
 ;; A file in `fate-roadmap-mode', which is Org mode plus what every
 ;; roadmap shares, needs no setup lines and opens its panel by itself.
@@ -91,24 +92,8 @@
 
 (defun fate/roadmap--entry ()
   "The initiative at point as a plist, without its `:state'."
-  (let* ((owner (fate/roadmap--prop "ASSIGNEE"))
-         (own (fate/roadmap--minutes (fate/roadmap--prop "EFFORT")))
-         (start (fate/roadmap--date "SCHEDULED"))
-         (deadline (fate/roadmap--date "DEADLINE"))
-         (shares (and owner (list (list owner own start deadline))))
-         (end (save-excursion (org-end-of-subtree t)))
-         updated note)
-    (save-excursion
-      (when (org-goto-first-child)
-        (while (progn
-                 (when-let* (((member "role" (org-get-tags nil t)))
-                             (who (fate/roadmap--prop "ASSIGNEE")))
-                   ;; A role without dates works when its initiative does.
-                   (push (list who (fate/roadmap--minutes (fate/roadmap--prop "EFFORT"))
-                               (or (fate/roadmap--date "SCHEDULED") start)
-                               (or (fate/roadmap--date "DEADLINE") deadline))
-                         shares))
-                 (org-get-next-sibling)))))
+  (let ((end (save-excursion (org-end-of-subtree t)))
+        updated note)
     (save-excursion
       (while (re-search-forward
               "^[ \t]*<\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)[^>\n]*>[ \t]*\\(.*\\)"
@@ -116,17 +101,15 @@
         (unless (and updated (string< (match-string 1) updated))
           (setq updated (match-string-no-properties 1)
                 note (match-string-no-properties 2)))))
-    (setq shares (nreverse shares))
     (list :title (substring-no-properties (org-get-heading t t t t))
           :phase (org-get-todo-state)
           :health (fate/roadmap--prop "HEALTH" t)
-          :shares shares
-          :people (mapcar (lambda (share) (cons (car share) (cadr share))) shares)
-          :effort (+ (if owner 0 own) (apply #'+ (mapcar #'cadr shares)))
+          :owner (fate/roadmap--prop "ASSIGNEE")
+          :effort (fate/roadmap--minutes (fate/roadmap--prop "EFFORT"))
           :age (and updated (- (org-today) (org-time-string-to-absolute updated)))
           :note (or (fate/roadmap--prop "REMARK") note)
-          :start start
-          :deadline deadline
+          :start (fate/roadmap--date "SCHEDULED")
+          :deadline (fate/roadmap--date "DEADLINE")
           :pos (point))))
 
 (defun fate/roadmap--state (item backlog)
@@ -138,16 +121,15 @@
           ((or (equal phase "BLOCK") (equal health "Blocked")) 'blocked)
           ((equal phase backlog) 'backlog)
           ((equal health "At-Risk") 'risk)
-          ((null (plist-get item :people)) 'unowned)
+          ((null (plist-get item :owner)) 'unowned)
           ((or (null age) (> age fate-roadmap-stale-days)) 'stale)
           (t 'ok))))
 
 (defun fate/roadmap-read (&optional buffer)
   "Read the roadmap in BUFFER, by default the current one, into a plist.
 `:items' are the initiatives, most pressing first, each a plist with
-`:title' `:phase' `:state' `:people' `:effort' `:age' `:note' `:start'
-`:deadline' `:pos', and `:shares', (NAME MINUTES START DEADLINE) for each
-person on it.
+`:title' `:phase' `:state' `:owner' `:effort' `:age' `:note' `:start'
+`:deadline' `:pos'.
 `:people' are (NAME TOTAL (TITLE . MINUTES)...), heaviest first, counting
 started and unfinished work only.  `:capacity' is minutes or nil."
   (with-current-buffer (or buffer (current-buffer))
@@ -161,11 +143,11 @@ started and unfinished work only.  `:capacity' is minutes or nil."
             (let ((item (fate/roadmap--entry)))
               (push (plist-put item :state (fate/roadmap--state item backlog))
                     items))))
-        "-role" nil 'archive)
+        nil nil 'archive)
        (dolist (item (reverse items))
          (unless (memq (plist-get item :state) '(backlog done))
-           (pcase-dolist (`(,who . ,minutes) (plist-get item :people))
-             (push (cons (plist-get item :title) minutes)
+           (when-let* ((who (plist-get item :owner)))
+             (push (cons (plist-get item :title) (plist-get item :effort))
                    (alist-get who people nil nil #'equal)))))
        (list :items (sort items
                           :key (lambda (item)
@@ -204,28 +186,42 @@ month, as absolute days, and its short name."
        (not (eq (plist-get item :state) 'done))
        (< (org-time-string-to-absolute (plist-get item :deadline)) (org-today))))
 
+(defun fate/roadmap--months-between (from to)
+  "Calendar months, with fractions, from day FROM up to day TO."
+  (let ((total 0.0)
+        (day from))
+    (while (< day to)
+      (pcase-let* ((`(,month ,_ ,year) (calendar-gregorian-from-absolute day))
+                   (first (calendar-absolute-from-gregorian (list month 1 year)))
+                   (next (+ first (calendar-last-day-of-month month year))))
+        (setq total (+ total (/ (float (- (min to next) day)) (- next first)))
+              day next)))
+    total))
+
 (defun fate/roadmap-month-loads (model months)
   "How many people each person's dated work in MODEL takes in each of MONTHS.
 Effort is the total and is spread evenly from start to deadline.  Gives
 (NAME LOAD...) per person, the most loaded first."
   (let (loads)
     (dolist (item (plist-get model :items))
-      (when (fate/roadmap-active-p item)
-        (pcase-dolist (`(,who ,minutes ,start ,deadline) (plist-get item :shares))
-          (when (and start deadline)
-            (let* ((from (org-time-string-to-absolute start))
-                   (to (1+ (org-time-string-to-absolute deadline)))
-                   ;; Days of effort for each day of the span: people.
-                   (rate (/ (/ minutes 1440.0) (max 1 (- to from)))))
-              (setf (alist-get who loads nil nil #'equal)
-                    (cl-mapcar
-                     #'+
-                     (or (alist-get who loads nil nil #'equal)
-                         (make-list (length months) 0.0))
-                     (mapcar (pcase-lambda (`(,first ,next ,_))
-                               (* rate (/ (float (max 0 (- (min to next) (max from first))))
-                                          (- next first))))
-                             months))))))))
+      (when-let* (((fate/roadmap-active-p item))
+                  (who (plist-get item :owner))
+                  (start (plist-get item :start))
+                  (deadline (plist-get item :deadline))
+                  (from (org-time-string-to-absolute start))
+                  (to (1+ (org-time-string-to-absolute deadline)))
+                  ;; Months of effort for each month of the span: people.
+                  (rate (/ (/ (plist-get item :effort) (org-duration-to-minutes "1m"))
+                           (fate/roadmap--months-between from to))))
+        (setf (alist-get who loads nil nil #'equal)
+              (cl-mapcar
+               #'+
+               (or (alist-get who loads nil nil #'equal)
+                   (make-list (length months) 0.0))
+               (mapcar (pcase-lambda (`(,first ,next ,_))
+                         (* rate (/ (float (max 0 (- (min to next) (max from first))))
+                                    (- next first))))
+                       months)))))
     (sort loads :key (lambda (load) (apply #'max (cdr load))) :reverse t)))
 
 (defun fate/roadmap-count (model state)
@@ -236,11 +232,14 @@ Effort is the total and is spread evenly from start to deadline.  Gives
 ;;; Wording and colours
 
 (defun fate/roadmap-effort (minutes)
-  "MINUTES as months, or as days below a month; \"–\" for none."
-  (let ((days (/ minutes 1440.0)))
+  "MINUTES as months, or as days below a month; \"–\" for none.
+How long a month and a day are is the outline's own `org-duration-units'."
+  (let ((month (org-duration-to-minutes "1m")))
     (cond ((zerop minutes) "–")
-          ((< days 30) (format "%dd" (round days)))
-          (t (format "%sm" (string-remove-suffix ".0" (format "%.1f" (/ days 30))))))))
+          ((< minutes month)
+           (format "%dd" (round (/ minutes (org-duration-to-minutes "1d")))))
+          (t (format "%sm" (string-remove-suffix
+                            ".0" (format "%.1f" (/ minutes month))))))))
 
 (defun fate/roadmap-age (age)
   "AGE in days as words."
@@ -248,11 +247,9 @@ Effort is the total and is spread evenly from start to deadline.  Gives
         ((< age 1) "today")
         (t (format "%dd ago" age))))
 
-(defun fate/roadmap-owners (item)
-  "Who works on ITEM, as one string."
-  (if-let* ((people (plist-get item :people)))
-      (string-join (seq-uniq (mapcar #'car people)) ", ")
-    "no owner"))
+(defun fate/roadmap-owner (item)
+  "Who is directly responsible for ITEM, in words."
+  (or (plist-get item :owner) "no DRI"))
 
 (defun fate/roadmap-span (start deadline)
   "From START to DEADLINE, dates as \"2026-10-01\" or nil, as words."
@@ -272,7 +269,7 @@ Effort is the total and is spread evenly from start to deadline.  Gives
       ("Blocked" ,(funcall count 'blocked) blocked)
       ("At risk" ,(funcall count 'risk) risk)
       (,(format "Quiet %dd" fate-roadmap-stale-days) ,(funcall count 'stale) stale)
-      ("No owner" ,(funcall count 'unowned) unowned)
+      ("No DRI" ,(funcall count 'unowned) unowned)
       ("Overdue" ,(seq-count #'fate/roadmap-overdue-p (plist-get model :items))
        blocked))))
 
@@ -431,7 +428,7 @@ One of the two may be nil: the other is then a mark."
                    months (funcall day (plist-get item :start))
                    (funcall day (plist-get item :deadline))
                    (fate/roadmap-color (if (fate/roadmap-overdue-p item) 'blocked 'accent)))
-                  " " (propertize (fate/roadmap-owners item) 'face 'shadow) "\n")
+                  " " (propertize (fate/roadmap-owner item) 'face 'shadow) "\n")
           (put-text-property from (point) 'fate-roadmap-pos (plist-get item :pos))))
       (when (> undated 0)
         (insert (propertize (format " %d active without both dates\n" undated)
@@ -474,14 +471,14 @@ TAB is `timeline', or anything else for the overview; the counts head both."
                             'face `(:foreground ,color :background ,(fate/roadmap-tint color)))
                 (propertize (format "%d  " count)
                             'face `(:foreground ,color :background ,(fate/roadmap-tint color)
-						:weight bold :height 1.3))
+                                                :weight bold :height 1.3))
                 "  ")))
     (insert "\n")
     (if (eq tab 'timeline)
         (fate/roadmap--draw-months model)
       (when people
-	(fate/roadmap--heading (if capacity " People, load against capacity" " People, load"))
-	(let ((scale (max (or capacity 0) (apply #'max (mapcar #'cadr people)))))
+        (fate/roadmap--heading (if capacity " People, load against capacity" " People, load"))
+        (let ((scale (max (or capacity 0) (apply #'max (mapcar #'cadr people)))))
           (pcase-dolist (`(,who ,total . ,shares) people)
             (insert " " who (fate/roadmap--to 13)
                     (fate/roadmap--bar shares total capacity scale) " "
@@ -492,27 +489,27 @@ TAB is `timeline', or anything else for the overview; the counts head both."
                     "\n"))))
       (fate/roadmap--heading " Initiatives, most pressing first")
       (let ((section 'active))
-	(dolist (item items)
+        (dolist (item items)
           (let* ((state (plist-get item :state))
-		 (quiet (memq state '(backlog done)))
-		 (from (point)))
+                 (quiet (memq state '(backlog done)))
+                 (from (point)))
             (unless (or (not quiet) (eq section state))
               (setq section state)
               (fate/roadmap--heading (if (eq state 'done) " Done" " Not started")))
             (insert " " (propertize "●" 'face `(:foreground ,(fate/roadmap-color state))) " "
                     (propertize (truncate-string-to-width (plist-get item :title) title-width
                                                           nil nil "…")
-				'face (if quiet 'shadow 'default))
+                                'face (if quiet 'shadow 'default))
                     (fate/roadmap--to c-phase)
                     (fate/roadmap--badge (capitalize (plist-get item :phase))
-					 (fate/roadmap-phase-state item))
+                                         (fate/roadmap-phase-state item))
                     (fate/roadmap--to c-owner)
-                    (propertize (fate/roadmap-owners item)
-				'face (if (plist-get item :people) 'default 'shadow))
+                    (propertize (fate/roadmap-owner item)
+                                'face (if (plist-get item :owner) 'default 'shadow))
                     (fate/roadmap--to c-effort) (fate/roadmap-effort (plist-get item :effort))
                     (fate/roadmap--to c-age)
                     (propertize (fate/roadmap-age (plist-get item :age))
-				'face (if (eq state 'stale) 'warning 'shadow))
+                                'face (if (eq state 'stale) 'warning 'shadow))
                     "\n")
             (when-let* (((not quiet)) (note (plist-get item :note)))
               (insert "   " (propertize note 'face '(:inherit shadow :slant italic)) "\n"))
@@ -612,11 +609,9 @@ TAB is `timeline', or anything else for the overview; the counts head both."
        (puthash (plist-get item :pos) item items))
      (org-map-entries
       (lambda ()
-        ;; An initiative speaks for its roles too; any other heading
-        ;; for itself.
         (let* ((item (or (gethash (point) items) (fate/roadmap--entry)))
                (parts (delq nil
-                            (list (and (plist-get item :people) (fate/roadmap-owners item))
+                            (list (plist-get item :owner)
                                   (and (> (plist-get item :effort) 0)
                                        (fate/roadmap-effort (plist-get item :effort)))
                                   (fate/roadmap-span (plist-get item :start)
@@ -702,9 +697,8 @@ are its own."
   (setq-local
    org-global-properties '(("HEALTH_ALL" . "Normal At-Risk Blocked")
                            ("EFFORT_ALL" . "1d 2d 3d 1w 2w 1m 2m 3m 4m 5m"))
-   org-tag-persistent-alist '(("role" . ?r))
    org-columns-default-format
-   "%ITEM(Initiative) %10TODO(Phase) %EFFORT(Effort){:} %HEALTH(Health) %ASSIGNEE(Owner)"
+   "%ITEM(Initiative) %10TODO(Phase) %EFFORT(Effort){:} %HEALTH(Health) %ASSIGNEE(DRI)"
    org-use-property-inheritance '("HEALTH")
    org-duration-format '(("d" . nil) ("h" . nil)))
   ;; Org has read its keywords already, and reads the phases from the
@@ -735,11 +729,9 @@ are its own."
     (save-excursion
       (unless (ignore-errors (org-back-to-heading t))
         (user-error "Not in an initiative"))
-      ;; From a role, or from anything below, up to the initiative.
-      (while (and (or (not (org-get-todo-state))
-                      (member "role" (org-get-tags nil t)))
-                  (org-up-heading-safe)))
-      (if (and (org-get-todo-state) (not (member "role" (org-get-tags nil t))))
+      ;; From anything below it, up to the initiative.
+      (while (and (not (org-get-todo-state)) (org-up-heading-safe)))
+      (if (org-get-todo-state)
           (point-marker)
         (user-error "Not in an initiative")))))
 
@@ -768,9 +760,9 @@ The values that the outline allows complete; an empty one clears."
   (fate/roadmap--edited))
 
 (defun fate/roadmap-set-owner ()
-  "Set who owns the initiative."
+  "Set who is directly responsible for the initiative."
   (interactive)
-  (fate/roadmap--set "ASSIGNEE" "Owner"))
+  (fate/roadmap--set "ASSIGNEE" "DRI"))
 
 (defun fate/roadmap-set-effort ()
   "Set the total effort of the initiative."
@@ -806,25 +798,6 @@ The values that the outline allows complete; an empty one clears."
     (org-deadline nil (org-read-date nil nil nil "Deadline")))
   (fate/roadmap--edited))
 
-(defun fate/roadmap-add-person ()
-  "Add one more person's share of the initiative, as a role under it."
-  (interactive)
-  (fate/roadmap--ensure-target)
-  (org-with-point-at fate-roadmap--target
-    (let ((who (completing-read "Person: "
-                                (org-property-get-allowed-values nil "ASSIGNEE")))
-          (effort (completing-read "Effort: "
-                                   (org-property-get-allowed-values nil "EFFORT")))
-          (role (read-string (format-prompt "Role" "Dev") nil nil "Dev"))
-          (stars (make-string (1+ (org-current-level)) ?*)))
-      (org-end-of-subtree t)
-      (insert "\n\n" stars " " role)
-      (org-set-tags '("role"))
-      (org-entry-put nil "ASSIGNEE" who)
-      (unless (string-empty-p effort)
-        (org-entry-put nil "EFFORT" effort))))
-  (fate/roadmap--edited))
-
 (defun fate/roadmap-update-here ()
   "File a dated line under the initiative."
   (interactive)
@@ -855,7 +828,7 @@ The values that the outline allows complete; an empty one clears."
    ("p" fate/roadmap-set-phase
     :description (lambda () (fate/roadmap--field-of "Phase" "TODO")))
    ("o" fate/roadmap-set-owner :transient t
-    :description (lambda () (fate/roadmap--field-of "Owner" "ASSIGNEE")))
+    :description (lambda () (fate/roadmap--field-of "DRI" "ASSIGNEE")))
    ("e" fate/roadmap-set-effort :transient t
     :description (lambda () (fate/roadmap--field-of "Effort" "EFFORT")))
    ("s" fate/roadmap-set-start :transient t
@@ -864,7 +837,6 @@ The values that the outline allows complete; an empty one clears."
     :description (lambda () (fate/roadmap--field-of "Deadline" "DEADLINE")))
    ("h" fate/roadmap-set-health :transient t
     :description (lambda () (fate/roadmap--field-of "Health" "HEALTH" t)))
-   ("a" "Add person…" fate/roadmap-add-person :transient t)
    ("u" "Update…" fate/roadmap-update-here)
    ("q" "Quit" transient-quit-one)]
   (interactive)

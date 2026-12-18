@@ -27,16 +27,12 @@
 <2020-01-01 Wed> Old news
 %s Fresh news
 ** IMPLEMENT Beta
-*** Dev                                                                :role:
 :PROPERTIES:
 :ASSIGNEE: Bob
 :EFFORT:   2m
 :END:
-*** Test                                                               :role:
-:PROPERTIES:
-:ASSIGNEE: Ann
-:EFFORT:   1m
-:END:
+*** Notes
+Not an initiative.
 ** BLOCK Gamma
 :PROPERTIES:
 :ASSIGNEE: Bob
@@ -66,7 +62,7 @@
      ,@body))
 
 (ert-deftest frm-read ()
-  "Initiatives get their state, order, people and latest dated line."
+  "Initiatives get their state, order, DRI and latest dated line."
   (frm-test--with-roadmap
    (let* ((text (buffer-string))
           (model (fate/roadmap-read))
@@ -82,14 +78,13 @@
      ;; The newest dated line wins, wherever it stands.
      (should (equal (plist-get (funcall item "Alpha") :age) 0))
      (should (equal (plist-get (funcall item "Alpha") :note) "Fresh news"))
-     ;; Roles are people of their parent, and its effort.
-     (should (equal (fate/roadmap-owners (funcall item "Beta")) "Bob, Ann"))
-     (should (equal (fate/roadmap-effort (plist-get (funcall item "Beta") :effort)) "3m"))
+     (should (equal (fate/roadmap-owner (funcall item "Beta")) "Bob"))
+     (should (equal (fate/roadmap-owner (funcall item "Delta")) "no DRI"))
      ;; Load counts started, unfinished work: not Zeta, not the archive.
      (should (equal (mapcar (lambda (person)
                               (list (car person) (fate/roadmap-effort (cadr person))))
                             (plist-get model :people))
-                    '(("Ann" "5m") ("Bob" "2.3m"))))
+                    '(("Ann" "4m") ("Bob" "2.3m"))))
      (should (equal (fate/roadmap-effort (plist-get model :capacity)) "3m"))
      (should (equal (mapcar #'cadr (fate/roadmap-tiles model)) '(4 1 0 1 1 0)))
      (should-not (buffer-modified-p))
@@ -103,7 +98,7 @@
        (fate/roadmap--draw model)
        (goto-char (point-min))
        (should (search-forward "Ann" nil t))
-       (should (search-forward "5m / 3m" nil t))
+       (should (search-forward "4m / 3m" nil t))
        (should (search-forward "Gamma" nil t))
        (should (integerp (get-text-property (point) 'fate-roadmap-pos)))
        (should (search-forward "Fresh news" nil t))
@@ -171,9 +166,9 @@
   "The menu's commands change the initiative around point."
   (frm-test--with-roadmap
    (fate-roadmap-mode)
-   ;; From inside a role, the initiative is its parent.
+   ;; From a heading below it, the initiative is the one above.
    (goto-char (point-min))
-   (search-forward "*** Test")
+   (search-forward "*** Notes")
    (should (equal (org-with-point-at (fate/roadmap--find-target)
                     (org-get-heading t t t t))
                   "Beta"))
@@ -186,19 +181,15 @@
      (fate/roadmap-set-deadline)
      (fate/roadmap-set-phase))
    (let ((delta (frm-test--item "Delta")))
-     (should (equal (plist-get delta :people) '(("Ann" . 86400.0))))
+     (should (equal (plist-get delta :owner) "Ann"))
+     (should (equal (fate/roadmap-effort (plist-get delta :effort)) "2m"))
      (should (equal (plist-get delta :phase) "BLOCK"))
      (should (equal (list (plist-get delta :start) (plist-get delta :deadline))
                     '("2030-01-01" "2030-03-31"))))
-   ;; One more person is a role child with its own drawer.
-   (frm-test--answering '("Bob" "1m" "QA")
-     (fate/roadmap-add-person))
-   (should (equal (fate/roadmap-owners (frm-test--item "Delta")) "Ann, Bob"))
-   (should (string-search "*** QA" (buffer-string)))
    ;; An empty answer clears the field.
    (frm-test--answering '("")
      (fate/roadmap-set-owner))
-   (should (equal (fate/roadmap-owners (frm-test--item "Delta")) "Bob"))
+   (should (equal (fate/roadmap-owner (frm-test--item "Delta")) "no DRI"))
    ;; Outside an initiative there is nothing to change.
    (goto-char (point-min))
    (should-error (fate/roadmap--find-target) :type 'user-error)))
@@ -216,9 +207,8 @@
                                                        (line-end-position)))))
                       (string-trim (overlay-get overlay 'after-string))))))
      (should (equal (funcall summary "** IMPLEMENT Alpha") "Ann · 4m"))
-     ;; An initiative speaks for its roles; a role for itself.
-     (should (equal (funcall summary "** IMPLEMENT Beta") "Bob, Ann · 3m"))
-     (should (equal (funcall summary "*** Dev") "Bob · 2m"))
+     (should (equal (funcall summary "** IMPLEMENT Beta") "Bob · 2m"))
+     (should-not (funcall summary "*** Notes"))
      (should-not (funcall summary "* Projects"))
      ;; The drawer is folded away.
      (funcall summary "** IMPLEMENT Alpha")
@@ -229,6 +219,17 @@
        (fate/roadmap-set-start)
        (fate/roadmap-set-deadline))
      (should (equal (funcall summary "** IMPLEMENT Alpha") "Ann · 4m · Jan–Mar")))))
+
+(ert-deftest frm-working-months ()
+  "Effort is counted in the outline's own months and days."
+  (frm-test--with-roadmap
+   ;; As a notes folder may set them: a month of 20 days of 8 hours.
+   (setq-local org-duration-units '(("h" . 60) ("d" . 480) ("m" . 9600)))
+   (should (equal (mapcar (lambda (person)
+                            (list (car person) (fate/roadmap-effort (cadr person))))
+                          (plist-get (fate/roadmap-read) :people))
+                  '(("Ann" "4m") ("Bob" "2.5m"))))
+   (should (equal (fate/roadmap-effort (org-duration-to-minutes "10d")) "10d"))))
 
 (ert-deftest frm-months ()
   "Dated work is spread over its months, drawn, and flagged when late."
@@ -246,7 +247,7 @@
              (months (fate/roadmap-months)))
         (should (equal (mapcar #'caddr months) '("Dec" "Jan" "Feb" "Mar" "Apr" "May")))
         ;; Ann's 4m over February and March is two people in each;
-        ;; her undated share of Beta is not counted, nor is Bob's.
+        ;; Bob's undated work is not counted.
         (pcase-let ((`((,who . ,loads)) (fate/roadmap-month-loads model months)))
           (should (equal who "Ann"))
           (should (equal (mapcar (lambda (load) (/ (round (* load 10)) 10.0)) loads)
