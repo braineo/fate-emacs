@@ -288,10 +288,11 @@ KIND is a key of `fate-prose--kinds'; the title is #+TITLE."
         (goto-char (org-element-property :begin element))
         (pcase (org-element-type element)
           ('headline
-           ;; the stars, a keyword and the title, but not the tags
+           ;; the title alone: the model takes the stars for Markdown's
+           ;; bold and closes them, and the keyword and tags are not prose
            (let ((case-fold-search nil))
              (when (and (looking-at org-complex-heading-regexp) (match-end 4))
-               (list (point) (match-end 4) 'heading))))
+               (list (match-beginning 4) (match-end 4) 'heading))))
           ('keyword
            (when (equal (org-element-property :key element) "TITLE")
              (list (point) (line-end-position) 'title)))
@@ -361,9 +362,9 @@ Each is (I0 I1 J0 J1): OLD's tokens I0 to I1 became NEW's J0 to J1."
             (setf (nth 3 run) (cl-incf j))))))
     (nreverse hunks)))
 
-(defun fate-prose--edits (beg end correction)
+(defun fate-prose--edits (beg end correction kind)
   "Return (START STOP SUGGESTION) for each change CORRECTION makes.
-CORRECTION is the model's copy of the paragraph between BEG and END."
+CORRECTION is the model's copy of the text of KIND between BEG and END."
   (let* ((old (fate-prose--tokens (buffer-substring-no-properties beg end) beg))
          (new (fate-prose--tokens correction))
          (hunks (fate-prose--hunks old new)))
@@ -401,7 +402,13 @@ CORRECTION is the model's copy of the paragraph between BEG and END."
                 ;; the model also corrects names in code and math
                 (cl-some (pcase-lambda (`(,vbeg . ,vend))
                            (and (< start vend) (< vbeg stop)))
-                         verbatim)))
+                         verbatim)
+                ;; and puts a heading in title case, however it is told:
+                ;; the case of a heading is its writer's choice
+                (and (memq kind '(heading title))
+                     (string-equal-ignore-case
+                      (buffer-substring-no-properties start stop)
+                      suggestion))))
           edits))))))
 
 (defun fate-prose--issues ()
@@ -411,7 +418,7 @@ CORRECTION is the model's copy of the paragraph between BEG and END."
     (cl-loop for (beg end key) in (fate-prose--paragraphs)
              for correction = (gethash key fate-prose--cache)
              when correction
-             nconc (fate-prose--edits beg end correction))))
+             nconc (fate-prose--edits beg end correction (nth 3 key)))))
 
 (defun fate-prose--start (checker callback)
   "Report the cached corrections of the buffer for CHECKER through CALLBACK.
