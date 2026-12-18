@@ -448,8 +448,19 @@ Past CAPACITY the bar is in the blocked colour."
 (defconst fate-roadmap--cell 7
   "Width in characters of a month in the panel.")
 
-(defconst fate-roadmap--months-at 34
-  "Column of the panel where the months start.")
+(defvar fate-roadmap--months-at 34
+  "Column of the panel where the months start; the timeline widens it.")
+
+(defun fate/roadmap--title-width (items room)
+  "Columns for the titles of ITEMS, indented: the longest, within ROOM.
+ROOM is what the panel's window leaves, but no less than 40 columns."
+  (let ((room (if-let* ((window (get-buffer-window nil t)))
+                  (max 40 (- (window-width window) room))
+                40)))
+    (min room (apply #'max 10 (mapcar (lambda (item)
+                                        (+ (fate/roadmap--indent item)
+                                           (string-width (plist-get item :title))))
+                                      items)))))
 
 (defun fate/roadmap--month-of (day months)
   "Where DAY falls in MONTHS, in months from their start, within them."
@@ -513,7 +524,12 @@ One of the two may be nil: the other is then a mark."
                                     (not (and (plist-get item :start)
                                               (plist-get item :deadline)))))
                              (plist-get model :items)))
-         (day (lambda (date) (and date (org-time-string-to-absolute date)))))
+         (day (lambda (date) (and date (org-time-string-to-absolute date))))
+         ;; Months, then a DRI: what is left is for the titles.
+         (fate-roadmap--months-at
+          (max fate-roadmap--months-at
+               (+ 3 (fate/roadmap--title-width
+                     dated (+ 3 (* fate-roadmap--cell (length months)) 12))))))
     (fate/roadmap--heading " Timeline")
     (if (not dated)
         (insert (propertize " No initiative has dates yet; e on one sets its start and deadline.\n"
@@ -560,10 +576,8 @@ TAB is `timeline', or anything else for the overview; the counts head both."
   (let* ((items (plist-get model :items))
          (people (plist-get model :people))
          (capacity (plist-get model :capacity))
-         (title-width (min 40 (apply #'max 10 (mapcar (lambda (item)
-                                                        (+ (fate/roadmap--indent item)
-                                                           (string-width (plist-get item :title))))
-                                                      items))))
+         ;; Bullet, phase, DRI, effort and age: what is left is for the titles.
+         (title-width (fate/roadmap--title-width items (+ 3 2 12 15 6 10)))
          (c-phase (+ 3 title-width 2))
          (c-owner (+ c-phase 12))
          (c-effort (+ c-owner 15))
