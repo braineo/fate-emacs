@@ -294,6 +294,39 @@ DEADLINE: <2030-06-30 Sun>
    (goto-char (point-min))
    (should-error (fate/portfolio--find-target) :type 'user-error)))
 
+(ert-deftest fpf-review ()
+  "A review shows each started initiative, the quietest first, and files lines."
+  (let ((file (make-temp-file "portfolio" nil ".org" (fpf-test--org))))
+    (unwind-protect
+        (with-current-buffer (find-file-noselect file)
+          (fate-portfolio-mode)
+          (let (shown)
+            (cl-letf (((symbol-function 'fate/portfolio-menu)
+                       (lambda ()
+                         (interactive)
+                         (setq fate-portfolio--target (fate/portfolio--find-target))
+                         (push (org-get-heading t t t t) shown))))
+              (fate/portfolio-review)
+              ;; Never updated first, in the panel's order; Alpha, fresh, last.
+              (should (equal shown '("Gamma")))
+              (should (fate/portfolio--walking-p))
+              (fpf-test--answering '("Unblocked by Ann")
+                (fate/portfolio-walk-write))
+              (fpf-test--answering '("")
+                (fate/portfolio-walk-write))
+              (fate/portfolio-walk-next)
+              (should (equal (reverse shown) '("Gamma" "Delta" "Beta" "Alpha")))
+              (fate/portfolio-walk-next)
+              (should-not fate-portfolio--walk)
+              (should-not (fate/portfolio--walking-p)))
+            ;; The line is Gamma's news; an empty one filed nothing on Delta.
+            (should (equal (plist-get (fpf-test--item "Gamma") :note) "Unblocked by Ann"))
+            (should (equal (plist-get (fpf-test--item "Gamma") :age) 0))
+            (should-not (plist-get (fpf-test--item "Delta") :note))
+            (should-not (buffer-modified-p)))
+          (kill-buffer))
+      (delete-file file))))
+
 (ert-deftest fpf-summary ()
   "Each heading shows what its folded drawer says."
   (fpf-test--with-portfolio

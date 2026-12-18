@@ -29,8 +29,13 @@
 ;;
 ;; The panel is text with faces; the load bars are inline SVG.  In it,
 ;; TAB switches between its two tabs, the overview and the timeline; RET
-;; visits the initiative, g redraws, u files an update and e opens the
-;; menu.
+;; visits the initiative, g redraws, u files an update, e opens the
+;; menu and R starts a review.
+;;
+;; `fate/portfolio-review' is the weekly pass over the outline: it shows
+;; each started initiative in turn, the quietest first, with its menu.
+;; Change what has changed, then u writes a line on it and goes on, n
+;; goes on without one and q stops.
 ;;
 ;; `fate/portfolio-menu' (C-c C-e in the outline, in place of export) sets the fields of the
 ;; initiative at point, each with completion, so no drawer is typed by
@@ -65,12 +70,19 @@
   "Org capture template that files a dated line under an initiative.")
 
 (defvar org-capture-entry)
+(defvar org-capture-initial)
 
 (defvar fate-portfolio--target nil
   "Marker at the initiative that the menu is about.")
 
 (defvar fate-portfolio--capture-at nil
   "Marker at the initiative the next update goes to without asking.")
+
+(defvar fate-portfolio--walk nil
+  "Markers at the initiatives a review has yet to show, the one shown first.")
+
+(defvar fate-portfolio--walk-size 0
+  "How many initiatives the review shows in all.")
 
 (defvar fate-portfolio-panel-mode)
 
@@ -701,7 +713,8 @@ TAB is `timeline', or anything else for the overview; the counts head both."
   "RET" #'fate/portfolio-visit-at-point
   "g" #'fate/portfolio-redraw
   "u" #'fate/portfolio-update
-  "e" #'fate/portfolio-menu)
+  "e" #'fate/portfolio-menu
+  "R" #'fate/portfolio-review)
 
 (define-derived-mode fate-portfolio-view-mode special-mode "Portfolio-View"
   "Major mode of a portfolio panel."
@@ -999,9 +1012,16 @@ For someone already on it, change the effort; an empty one takes them off."
   "Set the fields of the initiative at point or on this panel row."
   [:description
    (lambda ()
-     (org-with-point-at fate-portfolio--target
-       (propertize (substring-no-properties (org-get-heading t t t t))
-                   'face 'transient-heading)))
+     (concat
+      (org-with-point-at fate-portfolio--target
+        (propertize (substring-no-properties (org-get-heading t t t t))
+                    'face 'transient-heading))
+      (and (fate/portfolio--walking-p)
+           (propertize (format "  review %d of %d"
+                               (1+ (- fate-portfolio--walk-size
+                                      (length fate-portfolio--walk)))
+                               fate-portfolio--walk-size)
+                       'face 'shadow))))
    ["Status"
     ("p" fate/portfolio-set-phase
      :description (lambda () (fate/portfolio--field-of "Phase" "TODO")))
@@ -1020,12 +1040,80 @@ For someone already on it, change the effort; an empty one takes them off."
     ("d" fate/portfolio-set-deadline :transient t
      :description (lambda () (fate/portfolio--field-of "Deadline" "DEADLINE")))]]
   [:class transient-row
+   :if-not fate/portfolio--walking-p
    ("u" "Write an update" fate/portfolio-update-here)
    ("v" "View panel" fate/portfolio-show-panel)
+   ("R" "Review all" fate/portfolio-review)
    ("q" "Done" transient-quit-one)]
+  [:class transient-row
+   :if fate/portfolio--walking-p
+   ("u" "Write a line, next" fate/portfolio-walk-write)
+   ("n" "Next" fate/portfolio-walk-next)
+   ("q" "Stop the review" fate/portfolio-walk-stop)]
   (interactive)
   (setq fate-portfolio--target (fate/portfolio--find-target))
   (transient-setup 'fate/portfolio-menu))
+
+;;; The weekly review
+
+(defun fate/portfolio--walking-p ()
+  "Non-nil when the menu is about the initiative a review is at."
+  (and fate-portfolio--walk fate-portfolio--target
+       (equal (car fate-portfolio--walk) fate-portfolio--target)))
+
+;;;###autoload
+(defun fate/portfolio-review ()
+  "Go through the started initiatives one by one, the quietest first.
+Each is shown with its menu: change what has changed, then u writes a
+line on it and goes on, n goes on without one, q stops."
+  (interactive)
+  (let* ((outline (fate/portfolio--outline))
+         (items (seq-filter #'fate/portfolio-active-p
+                            (plist-get (fate/portfolio-read outline) :items))))
+    (unless items
+      (user-error "No started initiative to review"))
+    (setq fate-portfolio--walk
+          (with-current-buffer outline
+            ;; A line filed at the end of one initiative is not the next's.
+            (mapcar (lambda (item) (copy-marker (plist-get item :pos) t))
+                    ;; Never updated is the quietest.
+                    (sort items :key (lambda (item)
+                                       (- (or (plist-get item :age)
+                                              most-positive-fixnum))))))
+          fate-portfolio--walk-size (length fate-portfolio--walk))
+    (fate/portfolio--walk-show)))
+
+(defun fate/portfolio--walk-show ()
+  "Show the initiative the review is at, with its menu."
+  (if-let* ((marker (car fate-portfolio--walk)))
+      (progn (fate/portfolio-visit (marker-buffer marker) marker)
+             (call-interactively #'fate/portfolio-menu))
+    (message "Review done: %d initiatives" fate-portfolio--walk-size)))
+
+(defun fate/portfolio-walk-next ()
+  "Go on to the next initiative of the review."
+  (interactive)
+  (set-marker (pop fate-portfolio--walk) nil)
+  (fate/portfolio--walk-show))
+
+(defun fate/portfolio-walk-write ()
+  "File a dated line under the initiative, then go on to the next one.
+An empty line files nothing."
+  (interactive)
+  (let ((line (read-string "What changed: ")))
+    (unless (string-blank-p line)
+      (let ((fate-portfolio--capture-at fate-portfolio--target)
+            (org-capture-entry `(,@(take 4 fate-portfolio-capture-template)
+                                 "%t %i" :empty-lines 1 :immediate-finish t))
+            (org-capture-initial line))
+        (org-capture))))
+  (fate/portfolio-walk-next))
+
+(defun fate/portfolio-walk-stop ()
+  "Stop the review where it is."
+  (interactive)
+  (mapc (lambda (marker) (set-marker marker nil)) fate-portfolio--walk)
+  (setq fate-portfolio--walk nil))
 
 ;;; Filing an update
 
