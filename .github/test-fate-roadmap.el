@@ -93,6 +93,74 @@ Not an initiative.
      (should-not (buffer-modified-p))
      (should (equal (buffer-string) text)))))
 
+(ert-deftest frm-nested ()
+  "A project's parts stand under it and add up into it."
+  (with-temp-buffer
+    (insert (format "\
+#+TODO: BACKLOG IMPLEMENT BLOCK | DONE
+
+* Projects
+** IMPLEMENT Calm
+:PROPERTIES:
+:ASSIGNEE: Ann
+:END:
+%s Fine
+** BACKLOG Big
+:PROPERTIES:
+:ASSIGNEE: Ann
+:EFFORT:   1m
+:END:
+<2020-01-01 Wed> Kicked off
+*** IMPLEMENT Part one
+SCHEDULED: <2030-02-01 Fri>
+:PROPERTIES:
+:ASSIGNEE: Bob
+:EFFORT:   2m
+:END:
+%s Going
+*** Notes
+**** BLOCK Part two
+DEADLINE: <2030-06-30 Sun>
+:PROPERTIES:
+:ASSIGNEE: Cy
+:EFFORT:   3m
+:END:
+" (format-time-string "<%Y-%m-%d %a>") (format-time-string "<%Y-%m-%d %a>")))
+    (org-mode)
+    (let* ((model (fate/roadmap-read))
+           (items (plist-get model :items))
+           (big (seq-find (lambda (item) (equal (plist-get item :title) "Big")) items)))
+      ;; Big is not started, but its blocked part puts it first, its parts
+      ;; under it: a heading between them that is no initiative is skipped.
+      (should (equal (mapcar (lambda (item)
+                               (list (plist-get item :title) (plist-get item :depth)))
+                             items)
+                     '(("Big" 0) ("Part two" 1) ("Part one" 1) ("Calm" 0))))
+      (should (equal (fate/roadmap-effort (plist-get big :effort)) "6m"))
+      (should (equal (list (plist-get big :start) (plist-get big :deadline))
+                     '("2030-02-01" "2030-06-30")))
+      ;; A part's news keeps Big fresh, but Big's note is its own.
+      (should (equal (plist-get big :age) 0))
+      (should (equal (plist-get big :note) "Kicked off"))
+      ;; Load is each initiative's own share, not counted twice.
+      (should (equal (mapcar (lambda (person)
+                               (list (car person) (fate/roadmap-effort (cadr person))))
+                             (plist-get model :people))
+                     '(("Cy" "3m") ("Bob" "2m") ("Ann" "–"))))
+      (with-temp-buffer
+        (fate/roadmap--draw model)
+        (goto-char (point-min))
+        (should (search-forward "Big" nil t))
+        (should (search-forward "   ● Part two" nil t))
+        (should-not (search-forward "Not started" nil t))))
+    ;; The menu is about the part point is in.
+    (goto-char (point-min))
+    (search-forward "Part two")
+    (forward-line 2)
+    (should (equal (org-with-point-at (fate/roadmap--find-target)
+                     (org-get-heading t t t t))
+                   "Part two"))))
+
 (ert-deftest frm-draw ()
   "The panel draws every initiative and can find it again."
   (frm-test--with-roadmap
