@@ -232,6 +232,22 @@ Not an initiative.
        (fate/roadmap-set-deadline))
      (should (equal (funcall summary "** IMPLEMENT Alpha") "Ann · 4m · Jan–Mar")))))
 
+(ert-deftest frm-show-panel ()
+  "A closed panel comes back, whether or not the mode has noticed."
+  (frm-test--with-roadmap
+   (let ((panel (fate/roadmap--panel-name (current-buffer))))
+     (save-window-excursion
+       (switch-to-buffer (current-buffer))
+       (fate-roadmap-panel-mode 1)
+       (delete-windows-on panel)
+       (fate/roadmap-show-panel)
+       (should (get-buffer-window panel))
+       (kill-buffer panel)
+       (fate/roadmap-show-panel)
+       (should (get-buffer-window panel))
+       (should (with-current-buffer panel (> (buffer-size) 0)))
+       (fate-roadmap-panel-mode -1)))))
+
 (ert-deftest frm-working-months ()
   "Effort is counted in the outline's own months and days."
   (frm-test--with-roadmap

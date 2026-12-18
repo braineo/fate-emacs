@@ -854,6 +854,14 @@ For someone already on it, change the effort; an empty one takes them off."
         (org-entry-delete nil "TEAM"))))
   (fate/roadmap--edited))
 
+(defun fate/roadmap-show-panel ()
+  "Show the panel of this roadmap, again if it was closed."
+  (interactive)
+  (with-current-buffer (if (derived-mode-p 'fate-roadmap-view-mode)
+                           fate-roadmap--source
+                         (current-buffer))
+    (fate-roadmap-panel-mode 1)))
+
 (defun fate/roadmap-update-here ()
   "File a dated line under the initiative."
   (interactive)
@@ -896,6 +904,7 @@ For someone already on it, change the effort; an empty one takes them off."
    ("h" fate/roadmap-set-health :transient t
     :description (lambda () (fate/roadmap--field-of "Health" "HEALTH" t)))
    ("u" "Update…" fate/roadmap-update-here)
+   ("v" "View panel" fate/roadmap-show-panel)
    ("q" "Quit" transient-quit-one)]
   (interactive)
   (setq fate-roadmap--target (fate/roadmap--find-target))
