@@ -300,7 +300,7 @@ requests, and saving has its own check."
 (flycheck-define-generic-checker 'fate-prose
   "Grammar, clarity and house style, judged by a local LLM."
   :start #'fate-prose--start
-  :modes '(markdown-ts-mode markdown-mode gfm-mode org-mode fate-roadmap-mode)
+  :modes '(markdown-ts-mode markdown-mode gfm-mode org-mode fate-portfolio-mode)
   ;; a gptel chat buffer is Markdown too, but not prose to review
   :predicate (lambda () (not (bound-and-true-p gptel-mode))))
 
