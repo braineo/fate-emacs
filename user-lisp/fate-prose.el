@@ -175,8 +175,20 @@ positions in STRING plus OFFSET."
           (seq "$" (not (any "$ \n")) (*? (not (any "$\n"))) "$")
           (seq "\\(" (*? anything) "\\)")
           (seq "\\[" (*? anything) "\\]")
-          (seq "\\" (+ alpha))))
-  "Code spans, math and LaTeX commands, which are not prose to correct.")
+          (seq "\\" (+ alpha))
+          ;; a bare URL, and an autolink such as <https://gnu.org>
+          (seq (or "http" "https" "ftp" "file") "://"
+               (+ (not (any space "<>()[]\""))))
+          (seq "<" (+ (any alpha "+.-")) ":" (+ (not (any space "<>"))) ">")))
+  "Code spans, math, LaTeX commands and URLs, which are not prose to correct.")
+
+(defconst fate-prose--markdown-verbatim
+  (rx (or (regexp fate-prose--verbatim)
+          ;; a link's target, but not its text: [text](url "title"),
+          ;; [text][label]
+          (seq "](" (*? (not (any "\n"))) ")")
+          (seq "][" (*? (not (any "]\n"))) "]")))
+  "As `fate-prose--verbatim', with the targets of Markdown's links.")
 
 (defconst fate-prose--org-verbatim
   (rx (or (regexp fate-prose--verbatim)
@@ -184,12 +196,16 @@ positions in STRING plus OFFSET."
                (*? (not (any "\n"))) (backref 2))
           ;; <2026-05-22 Fri>, [2026-05-22 Fri 10:00], with a repeater
           (seq (any "<[") (= 4 digit) "-" (= 2 digit) "-" (= 2 digit)
-               (*? (not (any "\n<>[]"))) (any ">]"))))
-  "As `fate-prose--verbatim', with Org's =verbatim=, ~code~ and dates.")
+               (*? (not (any "\n<>[]"))) (any ">]"))
+          ;; a link's target, but not its text: [[url][text]]
+          (seq "[[" (*? (not (any "]\n"))) "]")))
+  "As `fate-prose--verbatim', with Org's =verbatim=, ~code~, dates and links.")
 
 (defun fate-prose--verbatim-re ()
-  "Return the regexp for code and math in the current buffer."
-  (if (derived-mode-p 'org-mode) fate-prose--org-verbatim fate-prose--verbatim))
+  "Return the regexp for code, math and links in the current buffer."
+  (if (derived-mode-p 'org-mode)
+      fate-prose--org-verbatim
+    fate-prose--markdown-verbatim))
 
 (defun fate-prose--verbatim (beg end)
   "Return (START . STOP) of each code span or math between BEG and END."
