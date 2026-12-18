@@ -43,7 +43,7 @@
 ;;
 ;; Conventions read from the outline:
 ;; - the first TODO keyword is "not started" (backlog); done keywords are done;
-;; - the keyword BLOCK, or HEALTH Blocked, is blocked; HEALTH At-Risk is at risk;
+;; - HEALTH Blocked is blocked, whatever the phase; HEALTH At-Risk is at risk;
 ;; - "#+PROPERTY: CAPACITY 6m" sets what one person can carry.
 
 ;;; Code:
@@ -159,7 +159,7 @@ its own, not one from an initiative under it."
         (health (plist-get item :health))
         (age (plist-get item :age)))
     (cond ((member phase org-done-keywords) 'done)
-          ((or (equal phase "BLOCK") (equal health "Blocked")) 'blocked)
+          ((equal health "Blocked") 'blocked)
           ((equal phase backlog) 'backlog)
           ((equal health "At-Risk") 'risk)
           ((null (plist-get item :owner)) 'unowned)
@@ -833,7 +833,7 @@ then needs no \"#+TODO:\" or \"#+COLUMNS:\" line; those it does have
 still win.  \"#+PROPERTY: ASSIGNEE_ALL\" stays in the file: the people
 are its own."
   (setq-local
-   org-global-properties '(("HEALTH_ALL" . "Normal At-Risk Blocked")
+   org-global-properties '(("HEALTH_ALL" . "On-Track At-Risk Blocked")
                            ("EFFORT_ALL" . "1d 2d 3d 1w 2w 1m 2m 3m 4m 5m"))
    org-columns-default-format
    "%ITEM(Initiative) %10TODO(Phase) %EFFORT(Effort){:} %HEALTH(Health) %ASSIGNEE(DRI)"
@@ -842,7 +842,7 @@ are its own."
   ;; global value alone; read them again with ours in its place.
   (cl-letf (((default-value 'org-todo-keywords)
              '((sequence "BACKLOG(b)" "CONCEPT(c)" "DESIGN(s)" "IMPLEMENT(i)"
-                         "REVIEW(r)" "BLOCK(l)" "|" "DONE(d)" "DROPPED(x@!)"))))
+                         "REVIEW(r)" "|" "DONE(d)" "DROPPED(x@!)"))))
     (org-set-regexps-and-options))
   (org-set-font-lock-defaults)
   (font-lock-refresh-defaults)

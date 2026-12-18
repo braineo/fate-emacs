@@ -15,7 +15,7 @@
 (defun fpf-test--org ()
   "A small portfolio; its dated lines are relative to today."
   (format "\
-#+TODO: BACKLOG IMPLEMENT BLOCK | DONE
+#+TODO: BACKLOG IMPLEMENT | DONE
 #+PROPERTY: CAPACITY 3m
 
 * Projects
@@ -34,10 +34,11 @@
 :END:
 *** Notes
 Not an initiative.
-** BLOCK Gamma
+** IMPLEMENT Gamma
 :PROPERTIES:
 :ASSIGNEE: Bob
 :EFFORT:   10d
+:HEALTH:   Blocked
 :END:
 ** IMPLEMENT Delta
 ** BACKLOG Epsilon
@@ -97,7 +98,7 @@ Not an initiative.
   "A project's parts stand under it and add up into it."
   (with-temp-buffer
     (insert (format "\
-#+TODO: BACKLOG IMPLEMENT BLOCK | DONE
+#+TODO: BACKLOG IMPLEMENT | DONE
 
 * Projects
 ** IMPLEMENT Calm
@@ -122,11 +123,12 @@ SCHEDULED: <2030-02-01 Fri>
 :END:
 %s Going
 *** Notes
-**** BLOCK Part two
+**** IMPLEMENT Part two
 DEADLINE: <2030-06-30 Sun>
 :PROPERTIES:
 :ASSIGNEE: Cy
 :EFFORT:   3m
+:HEALTH:   Blocked
 :END:
 " (format-time-string "<%Y-%m-%d %a>") (format-time-string "<%Y-%m-%d %a>")))
     (org-mode)
@@ -228,10 +230,13 @@ DEADLINE: <2030-06-30 Sun>
     (should (memq 'org-todo (ensure-list (get-text-property (point) 'face))))
     (search-forward "BLOCK")
     (should (equal (plist-get (get-text-property (point) 'face) :foreground) "red"))
-    (should (member "Blocked" (org-property-get-allowed-values nil "HEALTH"))))
+    ;; Blocked is a health, not a phase.
+    (should-not (member "BLOCK" org-todo-keywords-1))
+    (should (equal (org-property-get-allowed-values nil "HEALTH")
+                   '("On-Track" "At-Risk" "Blocked"))))
   (fpf-test--with-portfolio
    (fate-portfolio-mode)
-   (should (equal org-todo-keywords-1 '("BACKLOG" "IMPLEMENT" "BLOCK" "DONE")))))
+   (should (equal org-todo-keywords-1 '("BACKLOG" "IMPLEMENT" "DONE")))))
 
 (defmacro fpf-test--answering (answers &rest body)
   "Run BODY with the minibuffer giving ANSWERS in turn."
@@ -260,7 +265,7 @@ DEADLINE: <2030-06-30 Sun>
                   "Beta"))
    (goto-char (point-min))
    (search-forward "** IMPLEMENT Delta")
-   (fpf-test--answering '("Ann" "2m" "2030-01-01" "2030-03-31" "BLOCK")
+   (fpf-test--answering '("Ann" "2m" "2030-01-01" "2030-03-31" "BACKLOG")
      (fate/portfolio-set-owner)
      (fate/portfolio-set-effort)
      (fate/portfolio-set-start)
@@ -269,7 +274,7 @@ DEADLINE: <2030-06-30 Sun>
    (let ((delta (fpf-test--item "Delta")))
      (should (equal (plist-get delta :owner) "Ann"))
      (should (equal (fate/portfolio-effort (plist-get delta :effort)) "2m"))
-     (should (equal (plist-get delta :phase) "BLOCK"))
+     (should (equal (plist-get delta :phase) "BACKLOG"))
      (should (equal (list (plist-get delta :start) (plist-get delta :deadline))
                     '("2030-01-01" "2030-03-31"))))
    ;; A team member is added with an effort, changed, and taken off.
@@ -352,7 +357,7 @@ DEADLINE: <2030-06-30 Sun>
   "Dated work is spread over its months, drawn, and flagged when late."
   (with-temp-buffer
     (insert (string-replace
-             "** BLOCK Gamma\n" "** BLOCK Gamma\nDEADLINE: <2030-01-15 Tue>\n"
+             "** IMPLEMENT Gamma\n" "** IMPLEMENT Gamma\nDEADLINE: <2030-01-15 Tue>\n"
              (string-replace
               "** IMPLEMENT Alpha\n"
               "** IMPLEMENT Alpha\nSCHEDULED: <2030-02-01 Fri> DEADLINE: <2030-03-31 Sun>\n"
