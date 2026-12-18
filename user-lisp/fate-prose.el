@@ -143,6 +143,24 @@ positions in STRING plus OFFSET."
         (setq pos end)))
     (vconcat (nreverse tokens))))
 
+(defconst fate-prose--verbatim
+  (rx (or (seq (group (+ "`")) (*? anything) (backref 1))
+          (seq "$$" (*? anything) "$$")
+          (seq "$" (not (any "$ \n")) (*? (not (any "$\n"))) "$")
+          (seq "\\(" (*? anything) "\\)")
+          (seq "\\[" (*? anything) "\\]")
+          (seq "\\" (+ alpha))))
+  "Code spans, math and LaTeX commands, which are not prose to correct.")
+
+(defun fate-prose--verbatim (beg end)
+  "Return (START . STOP) of each code span or math between BEG and END."
+  (save-excursion
+    (goto-char beg)
+    (let ((case-fold-search nil) spans)
+      (while (re-search-forward fate-prose--verbatim end t)
+        (push (cons (match-beginning 0) (match-end 0)) spans))
+      spans)))
+
 (defun fate-prose--paragraphs ()
   "Return (BEG END KEY) for each paragraph of the whole buffer.
 KEY is the paragraph's key in `fate-prose--cache'."
@@ -150,13 +168,18 @@ KEY is the paragraph's key in `fate-prose--cache'."
     (cl-loop
      ;; A parser of our own works in `markdown-mode' too, and its
      ;; paragraphs leave out code blocks, headings and tables.
+     ;; A table cell is checked on its own, as a paragraph is.
      for (_ . node) in (treesit-query-capture (treesit-parser-create 'markdown)
-                                              '((paragraph) @p))
+                                              '((paragraph) @p
+                                                (pipe_table_cell) @p))
      for beg = (treesit-node-start node)
      for end = (treesit-node-end node)
      for text = (string-trim (buffer-substring-no-properties beg end))
-     ;; a word or two is a label, not a sentence
-     when (length> (fate-prose--tokens text) 3)
+     ;; a word or two is a label, not a sentence, and code or math
+     ;; alone is not prose
+     when (length> (fate-prose--tokens
+                    (replace-regexp-in-string fate-prose--verbatim " " text))
+                   3)
      collect (list beg end (list fate-prose-model style text)))))
 
 (defun fate-prose--hunks (old new)
@@ -220,12 +243,18 @@ CORRECTION is the model's copy of the paragraph between BEG and END."
        finally return
        ;; gemma spells a symbol out, an arrow as $\rightarrow$, whatever
        ;; it is told: a symbol that turns into words is no correction
-       (cl-remove-if (pcase-lambda (`(,start ,stop ,suggestion))
-                       (and (not (string-match-p
-                                  "[[:alnum:]]"
-                                  (buffer-substring-no-properties start stop)))
-                            (string-match-p "[[:alnum:]]" suggestion)))
-                     edits)))))
+       (let ((verbatim (fate-prose--verbatim beg end)))
+         (cl-remove-if
+          (pcase-lambda (`(,start ,stop ,suggestion))
+            (or (and (not (string-match-p
+                           "[[:alnum:]]"
+                           (buffer-substring-no-properties start stop)))
+                     (string-match-p "[[:alnum:]]" suggestion))
+                ;; the model also corrects names in code and math
+                (cl-some (pcase-lambda (`(,vbeg . ,vend))
+                           (and (< start vend) (< vbeg stop)))
+                         verbatim)))
+          edits))))))
 
 (defun fate-prose--issues ()
   "Return (START STOP SUGGESTION) for each cached correction in the buffer."
