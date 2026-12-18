@@ -104,7 +104,9 @@ Not an initiative.
 :PROPERTIES:
 :ASSIGNEE: Ann
 :END:
-%s Fine
+<2020-01-01 Wed> Fine
+*** Old                                                            :ARCHIVE:
+%s Archived news
 ** BACKLOG Big
 :PROPERTIES:
 :ASSIGNEE: Ann
@@ -142,6 +144,10 @@ DEADLINE: <2030-06-30 Sun>
       ;; A part's news keeps Big fresh, but Big's note is its own.
       (should (equal (plist-get big :age) 0))
       (should (equal (plist-get big :note) "Kicked off"))
+      ;; Nor is what is archived under Calm news of it.
+      (let ((calm (seq-find (lambda (item) (equal (plist-get item :title) "Calm")) items)))
+        (should (equal (plist-get calm :note) "Fine"))
+        (should (> (plist-get calm :age) 0)))
       ;; Load is each initiative's own share, not counted twice.
       (should (equal (mapcar (lambda (person)
                                (list (car person) (fate/roadmap-effort (cadr person))))
