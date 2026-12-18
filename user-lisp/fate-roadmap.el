@@ -735,7 +735,17 @@ are its own."
   (org-fold-hide-drawer-all)
   (with-demoted-errors "fate-roadmap: %S" (fate/roadmap--summarize))
   (add-hook 'after-change-functions #'fate/roadmap--changed nil t)
-  (add-hook 'window-buffer-change-functions #'fate/roadmap--shown nil t))
+  (add-hook 'window-buffer-change-functions #'fate/roadmap--shown nil t)
+  ;; That hook only sees a window come to show the buffer.  When the mode
+  ;; starts in a buffer already on screen (a revert, `normal-mode'), look.
+  (let ((buffer (current-buffer)))
+    (run-at-time 0 nil
+                 (lambda ()
+                   (when-let* (((buffer-live-p buffer))
+                               (window (get-buffer-window buffer)))
+                     (with-current-buffer buffer
+                       (unless fate-roadmap-panel-mode
+                         (fate/roadmap--shown window))))))))
 
 (keymap-set fate-roadmap-mode-map "C-c C-e" #'fate/roadmap-menu)
 
