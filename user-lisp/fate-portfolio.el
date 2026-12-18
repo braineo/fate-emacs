@@ -986,7 +986,8 @@ For someone already on it, change the effort; an empty one takes them off."
     (fate-portfolio-panel-mode 1)))
 
 (defun fate/portfolio-update-here ()
-  "File a dated line under the initiative."
+  "File a dated line under the initiative.
+From the menu away from one, ask which initiative."
   (interactive)
   (fate/portfolio--ensure-target)
   (let ((fate-portfolio--capture-at fate-portfolio--target)
@@ -1009,8 +1010,11 @@ For someone already on it, change the effort; an empty one takes them off."
 
 ;;;###autoload (autoload 'fate/portfolio-menu "fate-portfolio" nil t)
 (transient-define-prefix fate/portfolio-menu ()
-  "Set the fields of the initiative at point or on this panel row."
-  [:description
+  "Set the fields of the initiative at point or on this panel row.
+Away from one it offers what is about the whole portfolio: an update
+on an initiative picked by name, the panel and the review."
+  [:if fate/portfolio--target-p
+   :description
    (lambda ()
      (concat
       (org-with-point-at fate-portfolio--target
@@ -1051,10 +1055,16 @@ For someone already on it, change the effort; an empty one takes them off."
    ("n" "Next" fate/portfolio-walk-next)
    ("q" "Stop the review" fate/portfolio-walk-stop)]
   (interactive)
-  (setq fate-portfolio--target (fate/portfolio--find-target))
+  (setq fate-portfolio--target (condition-case nil
+                                   (fate/portfolio--find-target)
+                                 (user-error nil)))
   (transient-setup 'fate/portfolio-menu))
 
 ;;; The weekly review
+
+(defun fate/portfolio--target-p ()
+  "Non-nil when the menu is about an initiative."
+  (and fate-portfolio--target t))
 
 (defun fate/portfolio--walking-p ()
   "Non-nil when the menu is about the initiative a review is at."

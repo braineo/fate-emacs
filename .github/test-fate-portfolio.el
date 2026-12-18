@@ -257,6 +257,11 @@ DEADLINE: <2030-06-30 Sun>
   "The menu's commands change the initiative around point."
   (fpf-test--with-portfolio
    (fate-portfolio-mode)
+   ;; Above every initiative the menu still opens, about none of them.
+   (goto-char (point-min))
+   (cl-letf (((symbol-function 'transient-setup) #'ignore))
+     (fate/portfolio-menu))
+   (should-not (fate/portfolio--target-p))
    ;; From a heading below it, the initiative is the one above.
    (goto-char (point-min))
    (search-forward "*** Notes")
