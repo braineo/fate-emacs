@@ -23,7 +23,7 @@
 ;; The part of fate-prose that works on text alone, without flycheck or
 ;; the model: it finds the prose of a Markdown or Org buffer and the
 ;; syntax in it, and turns the model's copy of a piece into
-;; corrections.  See fate-prose.el.
+;; corrections.  See fate-prose-lm.el.
 
 ;;; Code:
 
@@ -142,7 +142,7 @@ DATA is an element, or a headline's title."
 
 (defun fate-prose--markdown-ranges ()
   "Return (BEG END KIND SYNTAX) of each piece of prose in Markdown.
-KIND is a key of `fate-prose--kinds'; the title is the one in the
+KIND is a key of `fate-prose-lm--kinds'; the title is the one in the
 front matter.  SYNTAX is where in it there is syntax that is not prose."
   ;; A parser of our own works in `markdown-mode' too, and its
   ;; paragraphs leave out code blocks and tables.
@@ -180,7 +180,7 @@ front matter.  SYNTAX is where in it there is syntax that is not prose."
 
 (defun fate-prose--org-ranges ()
   "Return (BEG END KIND SYNTAX) of each piece of prose in Org.
-KIND is a key of `fate-prose--kinds'; the title is #+TITLE.  SYNTAX is
+KIND is a key of `fate-prose-lm--kinds'; the title is #+TITLE.  SYNTAX is
 where in it there is syntax that is not prose."
   ;; ponytail: parses the whole buffer on every check, which is quick
   ;; for notes and posts; use `org-element-cache' if a big file lags.
@@ -217,7 +217,7 @@ where in it there is syntax that is not prose."
 (defun fate-prose--pieces ()
   "Return (BEG END KIND SYNTAX) for each piece of prose in the buffer.
 A paragraph, table cell, list item, heading or title is one; KIND says
-which, a key of `fate-prose--kinds'.  SYNTAX is where in it there is
+which, a key of `fate-prose-lm--kinds'.  SYNTAX is where in it there is
 syntax that is not prose."
   (cl-loop
    for (beg end kind syntax) in (if (derived-mode-p 'org-mode)

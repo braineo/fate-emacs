@@ -86,12 +86,31 @@
                '(markdown-ts-mode markdown-ts-code-span markdown-ts-indented-code-block
                                   markdown-ts-link-destination)))
 
-;; Grammar by a local model, see user-lisp/fate-prose.el.  Runs on save
-;; and after a pause in typing; C-c ! f applies a fix.
-(use-package fate-prose
+;; Live panel beside an Org portfolio, see user-lisp/fate-portfolio.el.
+(use-package fate-portfolio
   :ensure nil
+  :commands (fate-portfolio-mode fate-portfolio-panel-mode fate/portfolio-update
+             fate/portfolio-menu))
+
+;; Proofreading, the checker `fate-prose': grammar and wrong words
+;; in Markdown and Org, C-c ! f applying a fix.  By a local model
+;; through gptel (user-lisp/fate-prose-lm.el), on save and after
+;; a pause in typing; on macOS by the system checker instead
+;; (user-lisp/fate-prose-ns.el), off until
+;; M-x fate-prose-ns-download.  Spelling stays with jinx, whose
+;; enchant uses AppleSpell first by ~/.config/enchant/enchant.ordering.
+(use-package fate-prose-lm
+  :ensure nil
+  :unless (eq system-type 'darwin)
   :after flycheck
   :demand t)
+
+(use-package fate-prose-ns
+  :ensure nil
+  :if (eq system-type 'darwin)
+  :after flycheck
+  :demand t
+  :commands fate-prose-ns-download)
 
 (use-package pele
   :vc (:url "https://github.com/LuciusChen/pele.el")
@@ -194,6 +213,9 @@ If resuming, it prompts to select an existing file."
                  plain (function fate/goto-code-capture-session)
                  "%(fate/format-org-capture-code-block \"%F\")"
                  :empty-lines 1 :immediate-finish t))
+
+  (require 'fate-portfolio)
+  (add-to-list 'org-capture-templates fate-portfolio-capture-template)
 
   (add-to-list 'org-capture-templates
              `("b" "Backlog Task (Unassigned)" entry
