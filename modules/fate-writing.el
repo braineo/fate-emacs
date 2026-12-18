@@ -86,6 +86,12 @@
                '(markdown-ts-mode markdown-ts-code-span markdown-ts-indented-code-block
                                   markdown-ts-link-destination)))
 
+;; Live panel beside an Org roadmap, see user-lisp/fate-roadmap.el.
+(use-package fate-roadmap
+  :ensure nil
+  :commands (fate-roadmap-mode fate-roadmap-panel-mode fate/roadmap-update
+             fate/roadmap-menu))
+
 ;; Grammar by a local model, see user-lisp/fate-prose.el.  Runs on save
 ;; and after a pause in typing; C-c ! f applies a fix.
 (use-package fate-prose
@@ -194,6 +200,9 @@ If resuming, it prompts to select an existing file."
                  plain (function fate/goto-code-capture-session)
                  "%(fate/format-org-capture-code-block \"%F\")"
                  :empty-lines 1 :immediate-finish t))
+
+  (require 'fate-roadmap)
+  (add-to-list 'org-capture-templates fate-roadmap-capture-template)
 
   (add-to-list 'org-capture-templates
              `("b" "Backlog Task (Unassigned)" entry
