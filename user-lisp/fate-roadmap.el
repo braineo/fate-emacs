@@ -872,7 +872,7 @@ For someone already on it, change the effort; an empty one takes them off."
 
 (defun fate/roadmap--field (label value)
   "The menu line of the field LABEL, now VALUE or nil."
-  (format "%-9s %s" label
+  (format "%-8s  %s" label
           (if value
               (propertize value 'face 'transient-value)
             (propertize "–" 'face 'transient-inactive-value))))
@@ -888,24 +888,31 @@ For someone already on it, change the effort; an empty one takes them off."
 (transient-define-prefix fate/roadmap-menu ()
   "Set the fields of the initiative at point or on this panel row."
   [:description
-   (lambda () (org-with-point-at fate-roadmap--target (org-get-heading t t t t)))
-   ("p" fate/roadmap-set-phase
-    :description (lambda () (fate/roadmap--field-of "Phase" "TODO")))
-   ("o" fate/roadmap-set-owner :transient t
-    :description (lambda () (fate/roadmap--field-of "DRI" "ASSIGNEE")))
-   ("e" fate/roadmap-set-effort :transient t
-    :description (lambda () (fate/roadmap--field-of "Effort" "EFFORT")))
-   ("t" fate/roadmap-set-member :transient t
-    :description (lambda () (fate/roadmap--field-of "Team" "TEAM")))
-   ("s" fate/roadmap-set-start :transient t
-    :description (lambda () (fate/roadmap--field-of "Start" "SCHEDULED")))
-   ("d" fate/roadmap-set-deadline :transient t
-    :description (lambda () (fate/roadmap--field-of "Deadline" "DEADLINE")))
-   ("h" fate/roadmap-set-health :transient t
-    :description (lambda () (fate/roadmap--field-of "Health" "HEALTH" t)))
-   ("u" "Update…" fate/roadmap-update-here)
+   (lambda ()
+     (org-with-point-at fate-roadmap--target
+       (propertize (substring-no-properties (org-get-heading t t t t))
+                   'face 'transient-heading)))
+   ["Status"
+    ("p" fate/roadmap-set-phase
+     :description (lambda () (fate/roadmap--field-of "Phase" "TODO")))
+    ("h" fate/roadmap-set-health :transient t
+     :description (lambda () (fate/roadmap--field-of "Health" "HEALTH" t)))]
+   ["People"
+    ("o" fate/roadmap-set-owner :transient t
+     :description (lambda () (fate/roadmap--field-of "DRI" "ASSIGNEE")))
+    ("e" fate/roadmap-set-effort :transient t
+     :description (lambda () (fate/roadmap--field-of "Effort" "EFFORT")))
+    ("t" fate/roadmap-set-member :transient t
+     :description (lambda () (fate/roadmap--field-of "Team" "TEAM")))]
+   ["Schedule"
+    ("s" fate/roadmap-set-start :transient t
+     :description (lambda () (fate/roadmap--field-of "Start" "SCHEDULED")))
+    ("d" fate/roadmap-set-deadline :transient t
+     :description (lambda () (fate/roadmap--field-of "Deadline" "DEADLINE")))]]
+  [:class transient-row
+   ("u" "Write an update" fate/roadmap-update-here)
    ("v" "View panel" fate/roadmap-show-panel)
-   ("q" "Quit" transient-quit-one)]
+   ("q" "Done" transient-quit-one)]
   (interactive)
   (setq fate-roadmap--target (fate/roadmap--find-target))
   (transient-setup 'fate/roadmap-menu))
