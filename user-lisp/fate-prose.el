@@ -208,9 +208,21 @@ markers and HTML.")
           (seq "[[" (*? (not (any "]\n"))) "]")
           ;; a footnote's marker, but not the text of an inline one:
           ;; [fn:1], [fn:name], [fn::text], [fn:name:text]
-          (seq "[fn:" (* (not (any "]:\n"))) (any "]:"))))
+          (seq "[fn:" (* (not (any "]:\n"))) (any "]:"))
+          ;; inline code: src_elisp[:results raw]{(+ 1 2)},
+          ;; call_name[:var x=1](y=2)[:results raw], @@html:<b>@@
+          (seq "src_" (+ (not (any space "[{")))
+               (opt "[" (*? (not (any "]\n"))) "]")
+               "{" (*? (not (any "\n"))) "}")
+          (seq "call_" (+ (not (any space "[(")))
+               (opt "[" (*? (not (any "]\n"))) "]")
+               "(" (*? (not (any "\n"))) ")"
+               (opt "[" (*? (not (any "]\n"))) "]"))
+          (seq "@@" (+ (any alnum "-")) ":" (*? anything) "@@")
+          ;; a macro: {{{date}}}, {{{kbd(C-x)}}}
+          (seq "{{{" (*? anything) "}}}")))
   "As `fate-prose--verbatim', with Org's =verbatim=, ~code~, dates, link
-targets and footnote markers.")
+targets, footnote markers, inline source and macros.")
 
 (defun fate-prose--verbatim-re ()
   "Return the regexp for code, math and links in the current buffer."
