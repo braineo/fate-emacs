@@ -187,7 +187,9 @@ as emphasis does between its delimiters.  Any other node is syntax.")
 
 (defconst fate-prose--markdown-text
   (rx (or (seq (or "http" "https" "ftp") "://"
-               (+ (not (any space "<>()[]\""))))
+               (+ (not (any space "<>()[]\"")))
+               ;; a full stop or comma after it ends the sentence
+               (not (any space "<>()[]\".,:;!?")))
           (seq "\\(" (*? anything) "\\)")
           (seq "\\[" (*? anything) "\\]")))
   "Syntax that Markdown's parser leaves as text: a bare URL, which a
