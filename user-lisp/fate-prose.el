@@ -205,8 +205,12 @@ markers and HTML.")
           (seq (any "<[") (= 4 digit) "-" (= 2 digit) "-" (= 2 digit)
                (*? (not (any "\n<>[]"))) (any ">]"))
           ;; a link's target, but not its text: [[url][text]]
-          (seq "[[" (*? (not (any "]\n"))) "]")))
-  "As `fate-prose--verbatim', with Org's =verbatim=, ~code~, dates and links.")
+          (seq "[[" (*? (not (any "]\n"))) "]")
+          ;; a footnote's marker, but not the text of an inline one:
+          ;; [fn:1], [fn:name], [fn::text], [fn:name:text]
+          (seq "[fn:" (* (not (any "]:\n"))) (any "]:"))))
+  "As `fate-prose--verbatim', with Org's =verbatim=, ~code~, dates, link
+targets and footnote markers.")
 
 (defun fate-prose--verbatim-re ()
   "Return the regexp for code, math and links in the current buffer."
