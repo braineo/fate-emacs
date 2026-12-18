@@ -48,6 +48,8 @@
 (declare-function org-element-parse-buffer "org-element")
 (declare-function org-element-property "org-element-ast")
 (declare-function org-element-type "org-element-ast")
+(declare-function org-element-contents "org-element-ast")
+(defvar org-element-all-objects)
 (defvar org-complex-heading-regexp)
 (declare-function gptel-request "gptel-request")
 (declare-function gptel-get-backend "gptel-request")
@@ -169,82 +171,85 @@ positions in STRING plus OFFSET."
         (setq pos end)))
     (vconcat (nreverse tokens))))
 
-(defconst fate-prose--verbatim
-  (rx (or (seq (group (+ "`")) (*? anything) (backref 1))
-          (seq "$$" (*? anything) "$$")
-          (seq "$" (not (any "$ \n")) (*? (not (any "$\n"))) "$")
-          (seq "\\(" (*? anything) "\\)")
-          (seq "\\[" (*? anything) "\\]")
-          (seq "\\" (+ alpha))
-          ;; a bare URL, and an autolink such as <https://gnu.org>
-          (seq (or "http" "https" "ftp" "file") "://"
+;; What is not prose is found by the parsers, as code is in an editor:
+;; a piece of syntax is left alone, but for the prose it holds, such as
+;; the text of a link or of emphasis.
+
+(defconst fate-prose--markdown-prose
+  '(("emphasis") ("strong_emphasis") ("strikethrough")
+    ("link_text") ("image_description")
+    ("inline_link" . "link_text") ("full_reference_link" . "link_text")
+    ("collapsed_reference_link" . "link_text") ("shortcut_link" . "link_text")
+    ("image" . "image_description"))
+  "Markdown's inline nodes that hold prose, each with the child that does.
+A node with no such child holds prose between the syntax it is made of,
+as emphasis does between its delimiters.  Any other node is syntax.")
+
+(defconst fate-prose--markdown-text
+  (rx (or (seq (or "http" "https" "ftp") "://"
                (+ (not (any space "<>()[]\""))))
-          (seq "<" (+ (any alpha "+.-")) ":" (+ (not (any space "<>"))) ">")))
-  "Code spans, math, LaTeX commands and URLs, which are not prose to correct.")
+          (seq "\\(" (*? anything) "\\)")
+          (seq "\\[" (*? anything) "\\]")))
+  "Syntax that Markdown's parser leaves as text: a bare URL, which a
+renderer links, and math between \\( \\) or \\[ \\], which MathJax reads.")
 
-(defconst fate-prose--markdown-verbatim
-  (rx (or (regexp fate-prose--verbatim)
-          ;; a link's target, but not its text: [text](url "title"),
-          ;; [text][label]
-          (seq "](" (*? (not (any "\n"))) ")")
-          (seq "][" (*? (not (any "]\n"))) "]")
-          ;; a footnote's marker, where it is used and where it is
-          ;; defined: [^1], [^note]:
-          (seq "[^" (+ (not (any "]\n"))) "]" (opt ":"))
-          ;; HTML: a comment, and a tag but not the text between tags
-          (seq "<!--" (*? anything) "-->")
-          (seq "<" (opt "/") alpha (*? (not (any "<>\n"))) ">")))
-  "As `fate-prose--verbatim', with Markdown's link targets, footnote
-markers and HTML.")
+(defun fate-prose--markdown-syntax (beg end)
+  "Return (START . STOP) of the syntax that is not prose between BEG and END."
+  (let ((offset (1- beg))
+        spans)
+    (cl-labels
+        ((syntax (from to)
+           (when (< from to)
+             (push (cons (+ offset from) (+ offset to)) spans)))
+         (walk (node)
+           (let* ((prose (assoc (treesit-node-type node) fate-prose--markdown-prose))
+                  (text (and (cdr prose)
+                             (seq-find (lambda (child)
+                                         (equal (treesit-node-type child) (cdr prose)))
+                                       (treesit-node-children node t)))))
+             (cond
+              ;; [^1] is a footnote's marker, not a link
+              ((or (not prose)
+                   (string-prefix-p "[^" (treesit-node-text node t)))
+               (syntax (treesit-node-start node) (treesit-node-end node)))
+              ;; a link around its text
+              (text
+               (syntax (treesit-node-start node) (treesit-node-start text))
+               (syntax (treesit-node-end text) (treesit-node-end node))
+               (walk text))
+              (t (mapc #'walk (treesit-node-children node t)))))))
+      (mapc #'walk (treesit-node-children
+                    (treesit-parse-string (buffer-substring-no-properties beg end)
+                                          'markdown-inline)
+                    t)))
+    (save-excursion
+      (goto-char beg)
+      (let ((case-fold-search nil))
+        (while (re-search-forward fate-prose--markdown-text end t)
+          (push (cons (match-beginning 0) (match-end 0)) spans))))
+    spans))
 
-(defconst fate-prose--org-verbatim
-  (rx (or (regexp fate-prose--verbatim)
-          (seq (group-n 2 (any "=~")) (not (any space "=~"))
-               (*? (not (any "\n"))) (backref 2))
-          ;; <2026-05-22 Fri>, [2026-05-22 Fri 10:00], with a repeater
-          (seq (any "<[") (= 4 digit) "-" (= 2 digit) "-" (= 2 digit)
-               (*? (not (any "\n<>[]"))) (any ">]"))
-          ;; a link's target, but not its text: [[url][text]]
-          (seq "[[" (*? (not (any "]\n"))) "]")
-          ;; a footnote's marker, but not the text of an inline one:
-          ;; [fn:1], [fn:name], [fn::text], [fn:name:text]
-          (seq "[fn:" (* (not (any "]:\n"))) (any "]:"))
-          ;; inline code: src_elisp[:results raw]{(+ 1 2)},
-          ;; call_name[:var x=1](y=2)[:results raw], @@html:<b>@@
-          (seq "src_" (+ (not (any space "[{")))
-               (opt "[" (*? (not (any "]\n"))) "]")
-               "{" (*? (not (any "\n"))) "}")
-          (seq "call_" (+ (not (any space "[(")))
-               (opt "[" (*? (not (any "]\n"))) "]")
-               "(" (*? (not (any "\n"))) ")"
-               (opt "[" (*? (not (any "]\n"))) "]"))
-          (seq "@@" (+ (any alnum "-")) ":" (*? anything) "@@")
-          ;; a macro: {{{date}}}, {{{kbd(C-x)}}}
-          (seq "{{{" (*? anything) "}}}")))
-  "As `fate-prose--verbatim', with Org's =verbatim=, ~code~, dates, link
-targets, footnote markers, inline source and macros.")
-
-(defun fate-prose--verbatim-re ()
-  "Return the regexp for code, math and links in the current buffer."
-  (if (derived-mode-p 'org-mode)
-      fate-prose--org-verbatim
-    fate-prose--markdown-verbatim))
-
-(defun fate-prose--verbatim (beg end)
-  "Return (START . STOP) of each code span or math between BEG and END."
-  (save-excursion
-    (goto-char beg)
-    (let ((case-fold-search nil)
-          (re (fate-prose--verbatim-re))
-          spans)
-      (while (re-search-forward re end t)
-        (push (cons (match-beginning 0) (match-end 0)) spans))
-      spans)))
+(defun fate-prose--org-syntax (data)
+  "Return (START . STOP) of the syntax that is not prose in Org's DATA.
+DATA is an element, or a headline's title."
+  (apply
+   #'append
+   (org-element-map data org-element-all-objects
+    (lambda (object)
+      (let ((beg (org-element-property :begin object))
+            (end (- (org-element-property :end object)
+                    (or (org-element-property :post-blank object) 0)))
+            (contents-beg (org-element-property :contents-begin object))
+            (contents-end (org-element-property :contents-end object)))
+        (if contents-beg
+            ;; its markup, around the prose it holds
+            (list (cons beg contents-beg) (cons contents-end end))
+          (list (cons beg end))))))))
 
 (defun fate-prose--markdown-ranges ()
-  "Return (BEG END KIND) of each piece of prose in Markdown.
+  "Return (BEG END KIND SYNTAX) of each piece of prose in Markdown.
 KIND is a key of `fate-prose--kinds'; the title is the one in the
-front matter."
+front matter.  SYNTAX is where in it there is syntax that is not prose."
   ;; A parser of our own works in `markdown-mode' too, and its
   ;; paragraphs leave out code blocks and tables.
   (cl-loop
@@ -255,14 +260,14 @@ front matter."
                            (minus_metadata) @m (plus_metadata) @m))
    for beg = (treesit-node-start node)
    for end = (treesit-node-end node)
-   nconc (pcase kind
-           ('h (list (list beg end 'heading)))
-           ('m (save-excursion
-                 (goto-char beg)
-                 (when (let ((case-fold-search t))
-                         (re-search-forward "^title[ \t]*[:=].*$" end t))
-                   (list (list (match-beginning 0) (match-end 0) 'title)))))
-           (_ (list (list beg end
+   for range = (pcase kind
+                 ('h (list beg end 'heading))
+                 ('m (save-excursion
+                       (goto-char beg)
+                       (when (let ((case-fold-search t))
+                               (re-search-forward "^title[ \t]*[:=].*$" end t))
+                         (list (match-beginning 0) (match-end 0) 'title))))
+                 (_ (list beg end
                           (cond ((equal (treesit-node-type node) "pipe_table_cell")
                                  'cell)
                                 ((equal (treesit-node-type (treesit-node-parent node))
@@ -274,11 +279,15 @@ front matter."
                                 ((equal (treesit-node-type (treesit-node-parent node))
                                         "setext_heading")
                                  'heading)
-                                (t 'paragraph))))))))
+                                (t 'paragraph)))))
+   when range
+   collect (append range (list (fate-prose--markdown-syntax
+                                (nth 0 range) (nth 1 range))))))
 
 (defun fate-prose--org-ranges ()
-  "Return (BEG END KIND) of each piece of prose in Org.
-KIND is a key of `fate-prose--kinds'; the title is #+TITLE."
+  "Return (BEG END KIND SYNTAX) of each piece of prose in Org.
+KIND is a key of `fate-prose--kinds'; the title is #+TITLE.  SYNTAX is
+where in it there is syntax that is not prose."
   ;; ponytail: parses the whole buffer on every check, which is quick
   ;; for notes and posts; use `org-element-cache' if a big file lags.
   (org-element-map (org-element-parse-buffer)
@@ -292,36 +301,43 @@ KIND is a key of `fate-prose--kinds'; the title is #+TITLE."
            ;; bold and closes them, and the keyword and tags are not prose
            (let ((case-fold-search nil))
              (when (and (looking-at org-complex-heading-regexp) (match-end 4))
-               (list (match-beginning 4) (match-end 4) 'heading))))
+               (list (match-beginning 4) (match-end 4) 'heading
+                     (fate-prose--org-syntax
+                      (org-element-property :title element))))))
           ('keyword
            (when (equal (org-element-property :key element) "TITLE")
-             (list (point) (line-end-position) 'title)))
+             (list (point) (line-end-position) 'title nil)))
           ('table-cell
            (when-let* ((beg (org-element-property :contents-begin element)))
-             (list beg (org-element-property :contents-end element) 'cell)))
+             (list beg (org-element-property :contents-end element) 'cell
+                   (fate-prose--org-syntax (org-element-contents element)))))
           (_
            (list (org-element-property :contents-begin element)
                  (org-element-property :contents-end element)
                  (if (eq (org-element-type (org-element-property :parent element))
                          'item)
                      'item
-                   'paragraph))))))))
+                   'paragraph)
+                 (fate-prose--org-syntax element))))))))
 
 (defun fate-prose--paragraphs ()
-  "Return (BEG END KEY) for each paragraph of the whole buffer.
+  "Return (BEG END KEY SYNTAX) for each paragraph of the whole buffer.
 KEY is the paragraph's key in `fate-prose--cache', (MODEL STYLE TEXT
-KIND FORMAT).  A table cell, list item, heading or title is one too; a
-heading or title goes with its markup."
-  (let ((style (fate-prose--style))
-        (verbatim (fate-prose--verbatim-re)))
+KIND FORMAT).  A table cell, list item, heading or title is one too.
+SYNTAX is where in it there is syntax that is not prose."
+  (let ((style (fate-prose--style)))
     (cl-loop
      with format = (if (derived-mode-p 'org-mode) "Org" "Markdown")
-     for (beg end kind) in (if (derived-mode-p 'org-mode)
-                               (fate-prose--org-ranges)
-                             (fate-prose--markdown-ranges))
+     for (beg end kind syntax) in (if (derived-mode-p 'org-mode)
+                                      (fate-prose--org-ranges)
+                                    (fate-prose--markdown-ranges))
      for text = (string-trim (buffer-substring-no-properties beg end))
-     for tokens = (fate-prose--tokens
-                   (replace-regexp-in-string verbatim " " text))
+     for prose = (let ((prose (buffer-substring-no-properties beg end)))
+                   (pcase-dolist (`(,sbeg . ,send) syntax)
+                     (dotimes (i (- (min send end) (max sbeg beg)))
+                       (aset prose (+ i (- (max sbeg beg) beg)) ?\s)))
+                   prose)
+     for tokens = (fate-prose--tokens prose)
      ;; a word or two is a label, not a sentence, and code or math
      ;; alone is not prose; a title of two words can still be wrong
      when (if (memq kind '(heading title))
@@ -329,7 +345,7 @@ heading or title goes with its markup."
                                tokens)
                   2)
             (length> tokens 3))
-     collect (list beg end (list fate-prose-model style text kind format)))))
+     collect (list beg end (list fate-prose-model style text kind format) syntax))))
 
 (defun fate-prose--hunks (old new)
   "Return the runs of tokens that differ between token vectors OLD and NEW.
@@ -362,9 +378,10 @@ Each is (I0 I1 J0 J1): OLD's tokens I0 to I1 became NEW's J0 to J1."
             (setf (nth 3 run) (cl-incf j))))))
     (nreverse hunks)))
 
-(defun fate-prose--edits (beg end correction kind)
+(defun fate-prose--edits (beg end correction kind syntax)
   "Return (START STOP SUGGESTION) for each change CORRECTION makes.
-CORRECTION is the model's copy of the text of KIND between BEG and END."
+CORRECTION is the model's copy of the text of KIND between BEG and END,
+and SYNTAX is where in it there is syntax that is not prose."
   (let* ((old (fate-prose--tokens (buffer-substring-no-properties beg end) beg))
          (new (fate-prose--tokens correction))
          (hunks (fate-prose--hunks old new)))
@@ -392,33 +409,32 @@ CORRECTION is the model's copy of the text of KIND between BEG and END."
        finally return
        ;; gemma spells a symbol out, an arrow as $\rightarrow$, whatever
        ;; it is told: a symbol that turns into words is no correction
-       (let ((verbatim (fate-prose--verbatim beg end)))
-         (cl-remove-if
-          (pcase-lambda (`(,start ,stop ,suggestion))
-            (or (and (not (string-match-p
-                           "[[:alnum:]]"
-                           (buffer-substring-no-properties start stop)))
-                     (string-match-p "[[:alnum:]]" suggestion))
-                ;; the model also corrects names in code and math
-                (cl-some (pcase-lambda (`(,vbeg . ,vend))
-                           (and (< start vend) (< vbeg stop)))
-                         verbatim)
-                ;; and puts a heading in title case, however it is told:
-                ;; the case of a heading is its writer's choice
-                (and (memq kind '(heading title))
-                     (string-equal-ignore-case
-                      (buffer-substring-no-properties start stop)
-                      suggestion))))
-          edits))))))
+       (cl-remove-if
+        (pcase-lambda (`(,start ,stop ,suggestion))
+          (or (and (not (string-match-p
+                         "[[:alnum:]]"
+                         (buffer-substring-no-properties start stop)))
+                   (string-match-p "[[:alnum:]]" suggestion))
+              ;; the model also corrects code, URLs and markup
+              (cl-some (pcase-lambda (`(,sbeg . ,send))
+                         (and (< start send) (< sbeg stop)))
+                       syntax)
+              ;; and puts a heading in title case, however it is told:
+              ;; the case of a heading is its writer's choice
+              (and (memq kind '(heading title))
+                   (string-equal-ignore-case
+                    (buffer-substring-no-properties start stop)
+                    suggestion))))
+        edits)))))
 
 (defun fate-prose--issues ()
   "Return (START STOP SUGGESTION) for each cached correction in the buffer."
   (save-restriction
     (widen)
-    (cl-loop for (beg end key) in (fate-prose--paragraphs)
+    (cl-loop for (beg end key syntax) in (fate-prose--paragraphs)
              for correction = (gethash key fate-prose--cache)
              when correction
-             nconc (fate-prose--edits beg end correction (nth 3 key)))))
+             nconc (fate-prose--edits beg end correction (nth 3 key) syntax))))
 
 (defun fate-prose--start (checker callback)
   "Report the cached corrections of the buffer for CHECKER through CALLBACK.
