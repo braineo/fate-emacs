@@ -1,4 +1,4 @@
-;;; fate-proofread-text.el --- What fate-proofread sends and what it corrects  -*- lexical-binding: t; -*-
+;;; fate-prose-text.el --- What fate-prose sends and what it corrects  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2026  Binbin Ye
 
@@ -20,10 +20,10 @@
 
 ;;; Commentary:
 
-;; The part of fate-proofread that works on text alone, without flycheck or
+;; The part of fate-prose that works on text alone, without flycheck or
 ;; the model: it finds the prose of a Markdown or Org buffer and the
 ;; syntax in it, and turns the model's copy of a piece into
-;; corrections.  See fate-proofread-model.el.
+;; corrections.  See fate-prose-lm.el.
 
 ;;; Code:
 
@@ -38,11 +38,11 @@
 (defvar org-element-all-objects)
 (defvar org-complex-heading-regexp)
 
-(defun fate-proofread--cjk-p (char)
+(defun fate-prose--cjk-p (char)
   "Return non-nil if CHAR is written without spaces between words."
   (memq (aref char-script-table char) '(han kana)))
 
-(defun fate-proofread--tokens (string &optional offset)
+(defun fate-prose--tokens (string &optional offset)
   "Return STRING's tokens as a vector of (TEXT START END).
 A token is a word, a single Chinese or Japanese character, or a mark;
 whitespace separates them and is left out.  START and END are
@@ -55,8 +55,8 @@ positions in STRING plus OFFSET."
             (end (match-end 0)))
         (while (< i end)
           (let ((j (1+ i)))
-            (unless (fate-proofread--cjk-p (aref string i))
-              (while (and (< j end) (not (fate-proofread--cjk-p (aref string j))))
+            (unless (fate-prose--cjk-p (aref string i))
+              (while (and (< j end) (not (fate-prose--cjk-p (aref string j))))
                 (cl-incf j)))
             (push (list (substring string i j) (+ offset i) (+ offset j)) tokens)
             (setq i j)))
@@ -67,7 +67,7 @@ positions in STRING plus OFFSET."
 ;; a piece of syntax is left alone, but for the prose it holds, such as
 ;; the text of a link or of emphasis.
 
-(defconst fate-proofread--markdown-prose
+(defconst fate-prose--markdown-prose
   '(("emphasis") ("strong_emphasis") ("strikethrough")
     ("link_text") ("image_description")
     ("inline_link" . "link_text") ("full_reference_link" . "link_text")
@@ -77,7 +77,7 @@ positions in STRING plus OFFSET."
 A node with no such child holds prose between the syntax it is made of,
 as emphasis does between its delimiters.  Any other node is syntax.")
 
-(defconst fate-proofread--markdown-text
+(defconst fate-prose--markdown-text
   (rx (or (seq (or "http" "https" "ftp") "://"
                (+ (not (any space "<>()[]\"")))
                ;; a full stop or comma after it ends the sentence
@@ -87,7 +87,7 @@ as emphasis does between its delimiters.  Any other node is syntax.")
   "Syntax that Markdown's parser leaves as text: a bare URL, which a
 renderer links, and math between \\( \\) or \\[ \\], which MathJax reads.")
 
-(defun fate-proofread--markdown-syntax (beg end)
+(defun fate-prose--markdown-syntax (beg end)
   "Return (START . STOP) of the syntax that is not prose between BEG and END."
   (let ((offset (1- beg))
         spans)
@@ -96,7 +96,7 @@ renderer links, and math between \\( \\) or \\[ \\], which MathJax reads.")
            (when (< from to)
              (push (cons (+ offset from) (+ offset to)) spans)))
          (walk (node)
-           (let* ((prose (assoc (treesit-node-type node) fate-proofread--markdown-prose))
+           (let* ((prose (assoc (treesit-node-type node) fate-prose--markdown-prose))
                   (text (and (cdr prose)
                              (seq-find (lambda (child)
                                          (equal (treesit-node-type child) (cdr prose)))
@@ -119,11 +119,11 @@ renderer links, and math between \\( \\) or \\[ \\], which MathJax reads.")
     (save-excursion
       (goto-char beg)
       (let ((case-fold-search nil))
-        (while (re-search-forward fate-proofread--markdown-text end t)
+        (while (re-search-forward fate-prose--markdown-text end t)
           (push (cons (match-beginning 0) (match-end 0)) spans))))
     spans))
 
-(defun fate-proofread--org-syntax (data)
+(defun fate-prose--org-syntax (data)
   "Return (START . STOP) of the syntax that is not prose in Org's DATA.
 DATA is an element, or a headline's title."
   (apply
@@ -140,9 +140,9 @@ DATA is an element, or a headline's title."
             (list (cons beg contents-beg) (cons contents-end end))
           (list (cons beg end))))))))
 
-(defun fate-proofread--markdown-ranges ()
+(defun fate-prose--markdown-ranges ()
   "Return (BEG END KIND SYNTAX) of each piece of prose in Markdown.
-KIND is a key of `fate-proofread-model--kinds'; the title is the one in the
+KIND is a key of `fate-prose-lm--kinds'; the title is the one in the
 front matter.  SYNTAX is where in it there is syntax that is not prose."
   ;; A parser of our own works in `markdown-mode' too, and its
   ;; paragraphs leave out code blocks and tables.
@@ -175,12 +175,12 @@ front matter.  SYNTAX is where in it there is syntax that is not prose."
                                  'heading)
                                 (t 'paragraph)))))
    when range
-   collect (append range (list (fate-proofread--markdown-syntax
+   collect (append range (list (fate-prose--markdown-syntax
                                 (nth 0 range) (nth 1 range))))))
 
-(defun fate-proofread--org-ranges ()
+(defun fate-prose--org-ranges ()
   "Return (BEG END KIND SYNTAX) of each piece of prose in Org.
-KIND is a key of `fate-proofread-model--kinds'; the title is #+TITLE.  SYNTAX is
+KIND is a key of `fate-prose-lm--kinds'; the title is #+TITLE.  SYNTAX is
 where in it there is syntax that is not prose."
   ;; ponytail: parses the whole buffer on every check, which is quick
   ;; for notes and posts; use `org-element-cache' if a big file lags.
@@ -196,7 +196,7 @@ where in it there is syntax that is not prose."
            (let ((case-fold-search nil))
              (when (and (looking-at org-complex-heading-regexp) (match-end 4))
                (list (match-beginning 4) (match-end 4) 'heading
-                     (fate-proofread--org-syntax
+                     (fate-prose--org-syntax
                       (org-element-property :title element))))))
           ('keyword
            (when (equal (org-element-property :key element) "TITLE")
@@ -204,7 +204,7 @@ where in it there is syntax that is not prose."
           ('table-cell
            (when-let* ((beg (org-element-property :contents-begin element)))
              (list beg (org-element-property :contents-end element) 'cell
-                   (fate-proofread--org-syntax (org-element-contents element)))))
+                   (fate-prose--org-syntax (org-element-contents element)))))
           (_
            (list (org-element-property :contents-begin element)
                  (org-element-property :contents-end element)
@@ -212,23 +212,23 @@ where in it there is syntax that is not prose."
                          'item)
                      'item
                    'paragraph)
-                 (fate-proofread--org-syntax element))))))))
+                 (fate-prose--org-syntax element))))))))
 
-(defun fate-proofread--pieces ()
+(defun fate-prose--pieces ()
   "Return (BEG END KIND SYNTAX) for each piece of prose in the buffer.
 A paragraph, table cell, list item, heading or title is one; KIND says
-which, a key of `fate-proofread-model--kinds'.  SYNTAX is where in it there is
+which, a key of `fate-prose-lm--kinds'.  SYNTAX is where in it there is
 syntax that is not prose."
   (cl-loop
    for (beg end kind syntax) in (if (derived-mode-p 'org-mode)
-                                    (fate-proofread--org-ranges)
-                                  (fate-proofread--markdown-ranges))
+                                    (fate-prose--org-ranges)
+                                  (fate-prose--markdown-ranges))
    for prose = (let ((prose (buffer-substring-no-properties beg end)))
                  (pcase-dolist (`(,sbeg . ,send) syntax)
                    (dotimes (i (- (min send end) (max sbeg beg)))
                      (aset prose (+ i (- (max sbeg beg) beg)) ?\s)))
                  prose)
-   for tokens = (fate-proofread--tokens prose)
+   for tokens = (fate-prose--tokens prose)
    ;; a word or two is a label, not a sentence, and code or math
    ;; alone is not prose; a title of two words can still be wrong
    when (if (memq kind '(heading title))
@@ -246,7 +246,7 @@ syntax that is not prose."
 ;; grammar-correction research uses to compare a sentence with its
 ;; correction (Bryant, Felice and Briscoe, 2017).
 
-(defun fate-proofread--lcs-table (a b)
+(defun fate-prose--lcs-table (a b)
   "Return the table of what the sequences A and B have in common.
 Row I, column J holds the length of the longest subsequence that A
 from I on and B from J on have in common."
@@ -264,11 +264,11 @@ from I on and B from J on have in common."
                                    (aref (aref table i) (1+ j)))))))
     table))
 
-(defun fate-proofread--regions (old new)
+(defun fate-prose--regions (old new)
   "Return where the vectors of words OLD and NEW differ.
 Each region is (I0 I1 J0 J1): OLD's words I0 to I1 became NEW's J0 to
 J1."
-  (let ((table (fate-proofread--lcs-table old new))
+  (let ((table (fate-prose--lcs-table old new))
         (n (length old))
         (m (length new))
         (i 0)
@@ -291,7 +291,7 @@ J1."
             (push (list i0 i j0 j) regions)))))
     (nreverse regions)))
 
-(defun fate-proofread--join (regions)
+(defun fate-prose--join (regions)
   "Join the REGIONS that have a single word between them.
 Two words that swap places differ in two regions, one on each side of
 the word they share, which joined are one swap."
@@ -304,7 +304,7 @@ the word they share, which joined are one swap."
         (_ (push (list i0 i1 j0 j1) joined))))
     (nreverse joined)))
 
-(defun fate-proofread--similarity (a b)
+(defun fate-prose--similarity (a b)
   "Return how alike the words A and B are, from 0 to 1, case aside.
 It is the share of their letters in common, as Python's difflib rates
 two strings and ERRANT two words."
@@ -312,10 +312,10 @@ two strings and ERRANT two words."
         (b (downcase b)))
     (if (equal a b)
         1.0
-      (/ (* 2.0 (aref (aref (fate-proofread--lcs-table a b) 0) 0))
+      (/ (* 2.0 (aref (aref (fate-prose--lcs-table a b) 0) 0))
          (+ (length a) (length b))))))
 
-(defun fate-proofread--align (old new)
+(defun fate-prose--align (old new)
   "Align the vectors of words OLD and NEW, and return the steps.
 Each step is (OP I J): OP is `match', `sub', `ins', `del' or `swap',
 and I and J are where it starts in OLD and NEW.  As in ERRANT, this is
@@ -354,7 +354,7 @@ with its correction and not with the word next to it."
                    ;; least alike
                    (and (> i 0) (> j 0)
                         (cons (+ (cost (1- i) (1- j))
-                                 (* 1.99 (- 1 (fate-proofread--similarity
+                                 (* 1.99 (- 1 (fate-prose--similarity
                                                (aref old (1- i)) (aref new (1- j))))))
                               'sub))
                    (and (> i 0) (cons (1+ (cost (1- i) j)) 'del))
@@ -370,9 +370,9 @@ with its correction and not with the word next to it."
           (push (list op i j) steps)))
       steps)))
 
-(defun fate-proofread--split (steps old new)
+(defun fate-prose--split (steps old new)
   "Group the alignment STEPS of OLD and NEW into corrections.
-Each is (I0 I1 J0 J1), as `fate-proofread--regions' gives them.  As
+Each is (I0 I1 J0 J1), as `fate-prose--regions' gives them.  As
 ERRANT merges, a misspelling, an inflection or a change of case, a
 substitution of a word much like the one it replaces, is a
 correction of its own, and so is a swap; words added, removed or
@@ -384,7 +384,7 @@ neighbours that spell the same without spaces, as \"more over\" and
       (pcase op
         ('match (setq open nil))
         ((or 'swap
-             (and 'sub (guard (>= (fate-proofread--similarity (aref old i) (aref new j))
+             (and 'sub (guard (>= (fate-prose--similarity (aref old i) (aref new j))
                                   0.5))))
          (let ((width (if (eq op 'swap) 2 1)))
            (push (setq open (list i (+ i width) j (+ j width))) corrections)))
@@ -405,7 +405,7 @@ neighbours that spell the same without spaces, as \"more over\" and
           (_ (push (list i0 i1 j0 j1) merged))))
       (nreverse merged))))
 
-(defun fate-proofread--edit (old new correction i0 i1 j0 j1)
+(defun fate-prose--edit (old new correction i0 i1 j0 j1)
   "Return (START STOP SUGGESTION) for a correction in the buffer.
 OLD's tokens I0 to I1 become NEW's J0 to J1: OLD and NEW are vectors of
 tokens, and NEW's are in CORRECTION."
@@ -424,7 +424,7 @@ tokens, and NEW's are in CORRECTION."
              "[ \t\n]+" " "
              (substring correction (nth 1 (aref new j0)) (nth 2 (aref new (1- j1)))))))))
 
-(defun fate-proofread--wanted-p (edit kind syntax)
+(defun fate-prose--wanted-p (edit kind syntax)
   "Return non-nil if EDIT, (START STOP SUGGESTION), is a correction to make.
 KIND is the kind of text it is in, and SYNTAX is where in it there is
 syntax that is not prose."
@@ -444,41 +444,41 @@ syntax that is not prose."
             (and (memq kind '(heading title))
                  (string-equal-ignore-case text suggestion)))))))
 
-(defun fate-proofread--edits (beg end correction kind syntax)
+(defun fate-prose--edits (beg end correction kind syntax)
   "Return (START STOP SUGGESTION) for each change CORRECTION makes.
 CORRECTION is the model's copy of the text of KIND between BEG and END,
 and SYNTAX is where in it there is syntax that is not prose."
-  (let* ((old (fate-proofread--tokens (buffer-substring-no-properties beg end) beg))
-         (new (fate-proofread--tokens correction))
+  (let* ((old (fate-prose--tokens (buffer-substring-no-properties beg end) beg))
+         (new (fate-prose--tokens correction))
          (old-words (vconcat (mapcar #'car old)))
          (new-words (vconcat (mapcar #'car new)))
-         (regions (fate-proofread--regions old-words new-words)))
+         (regions (fate-prose--regions old-words new-words)))
     ;; Rewriting most of it is an answer to the text or a paraphrase
     ;; of it, not a correction.
     (unless (> (* 2 (cl-loop for (i0 i1) in regions sum (- i1 i0)))
                (length old))
       (cl-loop
-       for (i0 i1 j0 j1) in (fate-proofread--join regions)
+       for (i0 i1 j0 j1) in (fate-prose--join regions)
        for old-part = (seq-subseq old-words i0 i1)
        for new-part = (seq-subseq new-words j0 j1)
        nconc (cl-loop
-              for (a0 a1 b0 b1) in (fate-proofread--split
-                                    (fate-proofread--align old-part new-part)
+              for (a0 a1 b0 b1) in (fate-prose--split
+                                    (fate-prose--align old-part new-part)
                                     old-part new-part)
-              for edit = (fate-proofread--edit old new correction
+              for edit = (fate-prose--edit old new correction
                                            (+ i0 a0) (+ i0 a1) (+ j0 b0) (+ j0 b1))
-              when (and edit (fate-proofread--wanted-p edit kind syntax))
+              when (and edit (fate-prose--wanted-p edit kind syntax))
               collect edit)))))
 
-(defun fate-proofread--answer (response paragraph)
+(defun fate-prose--answer (response paragraph)
   "Return the correction in RESPONSE for PARAGRAPH, or nil if it has none."
   (let ((correction (string-trim
                      (replace-regexp-in-string "</?text>" "" response))))
     (unless (or (string-empty-p correction)
                 ;; the same text but for spacing
-                (equal (mapcar #'car (fate-proofread--tokens correction))
-                       (mapcar #'car (fate-proofread--tokens paragraph))))
+                (equal (mapcar #'car (fate-prose--tokens correction))
+                       (mapcar #'car (fate-prose--tokens paragraph))))
       correction)))
 
-(provide 'fate-proofread-text)
-;;; fate-proofread-text.el ends here
+(provide 'fate-prose-text)
+;;; fate-prose-text.el ends here
