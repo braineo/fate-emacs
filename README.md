@@ -1,255 +1,82 @@
 ![GitHub](https://img.shields.io/github/license/braineo/fate-emacs)
 
-<!-- markdown-toc start - Don't edit this section. Run M-x markdown-toc-refresh-toc -->
-**Table of Contents**
+# Fate emacs
 
-- [Get Started](#get-started)
-  - [Backup](#backup)
-  - [Install](#install)
-  - [Try it in docker](#try-it-in-docker)
-- [External tools](#external-tools)
-  - [ripgrep](#ripgrep)
-  - [fd](#fd)
-  - [enchant](#enchant)
-  - [Python Tools](#python-tools)
-  - [Go Tools](#go-tools)
-  - [JavaScript/JSON Tools](#javascriptjson-tools)
-  - [Shell Tools](#shell-tools)
-  - [nerd-icons](#nerd-icons)
-- [Customize](#customize)
-  - [Custom.el](#customel)
-    - [exec-path](#exec-path)
-    - [Setting ENV variables](#setting-env-variables)
-    - [Custom variable for packages](#custom-variable-for-packages)
-  - [EditorConfig (Code style)](#editorconfig-code-style)
-- [Install and Update Language Servers](#install-and-update-language-servers)
-  - [Language servers implemented in NodeJS](#language-servers-implemented-in-nodejs)
-  - [Python](#python)
-  - [Clangd](#clangd)
-- [LLM](#llm)
-  - [Install CUDA](#install-cuda)
-  - [llama.cpp](#llamacpp)
-    - [Build](#build)
-    - [Run](#run)
-  - [Ollama](#ollama)
-- [Tree sitter](#tree-sitter)
-  - [Build parser from source](#build-parser-from-source)
-- [Misc. tips](#misc-tips)
-  - [Updating magit tracking repos hourly](#updating-magit-tracking-repos-hourly)
-  - [Useful links](#useful-links)
+A personal Emacs configuration for Emacs 31 and later, used daily on Debian and macOS.
 
-<!-- markdown-toc end -->
+## Install
 
-## Get Started
-
-Only tested with \>= Emacs 31 in Debian
-
-### Backup
-
-backup your `.emacs` and `.emacs.d`, rename them to something else because emacs loads `.emacs` first if it exists
-
-### Install
+Move any existing `~/.emacs` and `~/.emacs.d` out of the way first: Emacs reads `~/.emacs` before `~/.emacs.d`.
 
 ```shell
 git clone https://github.com/braineo/fate-emacs.git ~/.emacs.d
+cd ~/.emacs.d && make prepare
 ```
 
-## External tools
+`make prepare` installs the external tools with whichever of `cargo`, `npm`, `go`, `apt` and `uv` are on the machine: ripgrep, fd, the language servers, the formatters (prettier, ruff, shfmt) and the libraries the spell checker needs. Run it again to update them.
 
-### ripgrep
+Then, inside Emacs:
 
-ripgrep is basically a fast grep written in Rust.
+- `M-x nerd-icons-install-fonts` for the icons in the mode line
+- `M-x fate/treesit-install-language-grammars` for the tree-sitter grammars
 
-Download ripgrep release from https://github.com/BurntSushi/ripgrep/releases
+On macOS, see [MACOS.md](MACOS.md) for the spell checker setup.
+
+## What is in it
+
+Besides the third-party packages, the configuration ships its own, in `user-lisp/`.
+
+| Command               | What it does                                                                                                |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `fate/review`         | Review a GitHub or GitLab pull-request on top of Forgew with diffs side by side. `C-c C-d` in Magit         |
+| `fate/rg`             | Project search and replace panel like VS Code's, driven by ripgrep, the replacement previewed inline        |
+| `fate-portfolio-mode` | Live panel beside an Org roadmap: owners, effort, health and deadlines of each initiative                   |
+| `fate-prose`          | Grammar checking in Markdown and Org through flycheck, by a local model, or by the system checker on macOS. |
+| `fate/currency`       | Currency converter with rate charts                                                                         |
+| `fate/worldtime`      | Compare time zones side by side                                                                             |
+| `fate-calendar`       | China and Japan public holidays, and China's make-up working days, in the calendar                          |
+
+Code intelligence comes from [lsp-bridge](https://github.com/manateelazycat/lsp-bridge), which needs its own Python dependencies: see its README.
+
+## Local LLM
+
+`gptel` and `fate-prose` talk to a local model: [Ollama](https://ollama.com) if it has any models installed, otherwise a [llama.cpp](https://github.com/ggml-org/llama.cpp) server at `localhost:8080`.
 
 ```shell
-# example
-wget https://github.com/BurntSushi/ripgrep/releases/download/0.10.0/ripgrep_0.10.0_amd64.deb && dpkg -i ripgrep_0.10.0_amd64.deb
-# or
-apt install ripgrep
-# or
-cargo install ripgrep
+curl -fsSL https://ollama.com/install.sh | sh
+ollama pull modelscope.cn/unsloth/gemma-4-E4B-it-GGUF:Q4_K_M
 ```
 
-### fd
+That is the model `fate-prose` uses by default (`fate-prose-lm-name`).
 
-`fd` is a replacement for `find`
+### Debug ollama failed running on Nvidia graphics card
+
+If the system has an Nvidia graphics card but showing 100% CPU when running `ollama ps`
+
+```text
+NAME               ID              SIZE      PROCESSOR    UNTIL
+deepseek-r1:14b    ea35dfe18182    9.9 GB    100% CPU     4 minutes from now
+```
+
+refer to https://github.com/ollama/ollama/blob/main/docs/troubleshooting.md#container-fails-to-run-on-nvidia-gpu and check logs from following
 
 ```shell
-sudo apt install fd-find
-# or
-cargo install fd-find
+sudo systemctl stop ollama
+OLLAMA_DEBUG=1 ollama serve 2>&1 | tee server.log
 ```
 
-### enchant
+## Per-machine settings
 
-`enchant` is a library for spell checking
-
-```shell
-## Debian
-sudo apt install libenchant-2-dev pkg-config
-```
-
-### mdopen
-
-`mdopen` is for live markdown preview
-
-``` sh
-cargo install mdopen
-```
-
-### Python Tools
-
-Directly install via `pip install` causes warnings after Debian 12. To use packages newer than the system provided packages, use `uv`
-
-
-```shell
-curl -LsSf https://astral.sh/uv/install.sh | less
-```xo
-
-```shell
-uv tool install ty@latest
-uv tool install ruff@latest
-```
-
-`M-x` `fate/python-install-tools`
-
-### Go Tools
-
-`M-x` `fate/go-install-tools`
-
-### JavaScript/JSON Tools
-
-| Name           | Installation command                  | Description                                               |
-|----------------|---------------------------------------|-----------------------------------------------------------|
-| prettier       | npm i -g prettier                     | Formatter for JavaScript, TypeScript, CSS, JSON, and more |
-| linter LSP     | npm i -g vscode-langservers-extracted | Language server of eslint, HTML, CSS                      |
-| TypeScript LSP | npm i -g @typescript/native-preview   |                                                           |
-
-or `M-x` `fate/js-install-tools`
-
-### Shell Tools
-
-| Name       | Installation command                       | Description                                           |
-| ---------- | ------------------------------------------ | ----------------------------------------------------- |
-| shellcheck | apt install shellcheck                     | A great teacher helping you write better shell script |
-| shfmt      | go install mvdan.cc/sh/v3/cmd/shfmt@latest | A shell script formatter                              |
-
-### nerd-icons
-
-Install fonts for mode-line
-
-`M-x` `nerd-icons-install-fonts`
-
-## Customize
-
-### Custom.el
-
-The first time you open Emacs, it will create a `custom.el` for you automatically from `fate-custom-template.el`. There you can made custom configuration does not go with Emacs for different computers (like your personal ones and working ones). For example, `PATH` variable.
-
-Especially for macOS users, because `exec-path-from-shell` is slow that I did not include it and you might want to edit ENV variables and `exec-path`
-
-#### exec-path
+On first start Emacs creates `custom.el` from `core/fate-custom-template.el`. Put what differs between machines there, such as paths. `exec-path-from-shell` is not used, so on macOS set them yourself:
 
 ```emacs-lisp
 (setq exec-path (append exec-path '("/path/to/bin")))
+(setenv "PATH" (concat "/path/to/bin:" (getenv "PATH")))
 ```
 
-#### Setting ENV variables
+## Tips
 
-```emacs-lisp
-(setenv "LD_LIBRARY_PATH"
-  (let ((current (getenv "LD_LIBRARY_PATH"))
-        (new "/path/to/lib/"))
-    (if current (concat new ":" current) new)))
-```
-
-#### Custom variable for packages
-
-```emacs-lisp
-(setq lsp-python-ms-extra-paths
-  '("/path/to/a/site-packages"
-    "/path/to/b/site-packages"))
-```
-
-### EditorConfig (Code style)
-
-EditorConfig helps maintain consistent coding styles for multiple developers working on the same project across various editors and IDEs. The EditorConfig project consists of a file format for defining coding styles and a collection of text editor plugins that enable editors to read the file format and adhere to defined styles. EditorConfig files are easily readable and they work nicely with version control systems.
-
-```shell
-wget https://github.com/braineo/configs/blob/master/editorconfig/.editorconfig ~/.editorconfig
-```
-
-Optional configuration, take a look at my [configs](https://github.com/braineo/configs) if interested
-
-[More](https://editorconfig.org/)
-
-## Install and Update Language Servers
-
-Previously [lsp-mode](https://emacs-lsp.github.io/lsp-mode/) was used as LSP client. The configuration now migrates to [lsp-bridge](https://github.com/manateelazycat/lsp-bridge), a client emphasizes performance. It has not covered all the features in lsp-mode, but it is **really** fast.
-
-For each language server, refer to the configuration guide in [lsp-bridge](https://github.com/manateelazycat/lsp-bridge)
-
-### Language servers implemented in NodeJS
-
-Language servers implemented in NodeJS can obtain directly by doing `lsp-install-server`.
-
-| Language              | Installation command                                     |
-| --------------------- | -------------------------------------------------------- |
-| TypeScript/JavaScript | npm i -g @typescript/native-preview; npm i -g typescript |
-| JSON                  | npm i -g vscode-json-languageserver                      |
-| Dockerfile            | npm install -g dockerfile-language-server-nodejs         |
-
-### Python
-
-<details>
-  <summary>Microsoft Python Language Server (depreciated)</summary>
-
-`lsp-python-ms` now downloads language server binary automatically, or you can build latest Microsoft Python Language Server by yourself
-
-1.  Install [dotnet-sdk](https://www.microsoft.com/net/download)
-2.  Clone and install [python-language-server](https://github.com/Microsoft/python-language-server)
-
-<!-- end list -->
-
-```shell
-git clone https://github.com/Microsoft/python-language-server.git
-cd python-language-server/src/LanguageServer/Impl
-dotnet build -c Release
-dotnet publish -c Release -r linux-x64 # linux
-dotnet publish -c Release -r osx-x64   # mac
-```
-
-change the value of the `-r` flag depending on your architecture and operating system. See Microsoft’s [Runtime ID Catalog](https://docs.microsoft.com/en-us/dotnet/core/rid-catalog) for the right value for your system.
-
-Then, link the executable to somewhere on your path, e.g.
-
-```shell
-ln -sf $(git rev-parse --show-toplevel)/output/bin/Release/linux-x64/publish/Microsoft.Python.LanguageServer ~/.emacs.d/mspyls/
-ln -sf $(git rev-parse --show-toplevel)/output/bin/Release/osx-x64/publish/Microsoft.Python.LanguageServer ~/.emacs.d/mspyls/
-```
-
-Credit to [lsp-python-ms](https://github.com/emacs-lsp/lsp-python-ms/blob/master/README.org)
-
-Because Microsoft’s Python language server does not ship with a linter, need to install flake8
-
-```shell
-pip install flake8
-```
-
-```emacs-lisp
-;; Configure extra search path
-(setq lsp-python-ms-extra-paths
-  '("path1"
-    "path2"))
-
-;; If you need to work on some python2 projects, make sure use a right flake8
-(setq flycheck-python-flake8-executable "python2")
-```
-
-</details>
-
-### Clangd
+### clangd
 
 `clangd` needs `compile_commands.json` to know the compiler flags that are used to build the project, when some custom paths are used.
 
@@ -276,102 +103,28 @@ To manually verify if clangd works. You can run
 clangd --compile-commands-dir="."  --query-driver="clang-tidy" --check="path/to/some.cpp"
 ```
 
-## LLM
+### Build a tree-sitter grammar from source
 
-You can choose to use OpenAI, if you want to keep the prompt to yourself. Hosting a local LLM is not difficult either.
-
-### Install CUDA
-
-follow guide in [nvidia site](https://docs.nvidia.com/cuda/cuda-installation-guide-linux/index.html).
-
-TL;DR
+`fate/treesit-install-language-grammars` covers the usual case. To try a local change to a grammar, build it yourself:
 
 ```shell
-wget https://developer.download.nvidia.com/compute/cuda/repos/debian12/x86_64//cuda-keyring_1.1-1_all.deb
-sudo dpkg -i cuda-keyring_1.1-1_all.deb
-sudo apt-get install -y nvidia-kernel-open-dkms
-sudo apt-get install -y cuda-drivers
-sudo apt install nvidia-cuda-toolkit
-```
-
-### llama.cpp
-
-#### Build
-
-```shell
-git clone git@github.com:ggerganov/llama.cpp.git
-
-mkdir build
-cd build
-cmake .. -DLLAMA_CUBLAS=ON
-cmake --build . --config Release
-```
-
-#### Run
-
-Run following command in `build` folder, api server will spin up at `localhost:8080`
-
-```shell
-./bin/server --model /path/to/models/dolphin-2.6-mistral-7b-dpo-laser.Q5_K_M.gguf --n-gpu-layers 400
-```
-
-### Ollama
-
-Or use Ollama as frontend
-
-```shell
-curl -fsSL https://ollama.com/install.sh | sh
-ollama run dolphin-mixtral
-```
-
-#### Debug ollama failed running on Nvidia graphics card
-If the system has an Nvidia graphics card but showing 100% CPU when running `ollama ps`
-
-``` text
-NAME               ID              SIZE      PROCESSOR    UNTIL
-deepseek-r1:14b    ea35dfe18182    9.9 GB    100% CPU     4 minutes from now
-```
-
-refer to https://github.com/ollama/ollama/blob/main/docs/troubleshooting.md#container-fails-to-run-on-nvidia-gpu and check logs from following
-
-``` shell
-sudo systemctl stop ollama
-OLLAMA_DEBUG=1 ollama serve 2>&1 | tee server.log
-```
-
-## Tree sitter
-
-Tree-sitter is a parser generator tool and an incremental parsing
-library. It is integrated into Emacs from 29. With tree sitter, it
-makes syntax parsing much faster and font-lock-rules much easier to
-write. Other than syntax highlight, it can provide some other useful
-functions to improve editing efficiency.
-
-### Build parser from source
-
-Although `fate/treesit-install-language-grammars` or the built-in `treesit-install-language-grammar` should be enough to automate the process.
-
-In case you need to test your modification locally and build it from source.
-
-```shell
-git clone git@github.com:tree-sitter/tree-sitter-rust.git
+git clone https://github.com/tree-sitter/tree-sitter-rust.git
 cd tree-sitter-rust/src
 cc parser.c scanner.c -fPIC -I. --shared -o libtree-sitter-rust.so
-mv libtree-sitter-rust.so ~/.emacs.d/tree-sitter
+mv libtree-sitter-rust.so ~/.emacs.d/tree-sitter/
 ```
 
-## Misc. tips
+### Keep Forge up to date
 
-### Updating magit tracking repos hourly
+Pull issues and pull-requests of every Forge repository hourly with cron:
 
-This script has been very useful for me to have up-to-date repo status with issue and pull requests.
-Add it to crontab job and run hourly.
-
-``` crontab
-@hourly /usr/local/bin/emacs -nw -Q --batch -l /home/user/.emacs.d/bin/update_forge_repos.el
+```crontab
+@hourly ~/.emacs.d/bin/update_forge_repos
 ```
 
-### Useful links
+## Development
 
-- [How to change fonts](https://www.gnu.org/software/emacs/manual/html_node/emacs/Fonts.html)
-- [Emacs documents](https://www.gnu.org/software/emacs/documentation.html)
+```shell
+make test    # tests in .github/test-*.el
+make prune   # remove packages no longer used
+```
