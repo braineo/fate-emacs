@@ -92,7 +92,7 @@ Nil leaves checking to saving and `fate/prose-check'."
 sentence or end with a period.\n")
     (cell "a table cell of %s"
           "A table cell need not be a full sentence or end with a period.\n")
-    (heading "a heading of %s, with its markup"
+    (heading "a heading of %s"
              "A heading has no final period, and title case and sentence \
 case are both fine.\n")
     (title "the title line of a %s document"
@@ -226,6 +226,12 @@ front matter."
                                 ((equal (treesit-node-type (treesit-node-parent node))
                                         "list_item")
                                  'item)
+                                ;; underlined with === or ---: the text
+                                ;; goes alone, as the underline must
+                                ;; match its length
+                                ((equal (treesit-node-type (treesit-node-parent node))
+                                        "setext_heading")
+                                 'heading)
                                 (t 'paragraph))))))))
 
 (defun fate-prose--org-ranges ()
