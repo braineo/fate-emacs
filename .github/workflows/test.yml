@@ -27,5 +27,8 @@ jobs:
       - name: Display Emacs version
         run: emacs --version
 
+      - name: Install tree-sitter grammars
+        run: emacs --batch -l .github/ci/install-grammars.el
+
       - name: Run tests
         run: make test

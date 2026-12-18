@@ -86,6 +86,13 @@
                '(markdown-ts-mode markdown-ts-code-span markdown-ts-indented-code-block
                                   markdown-ts-link-destination)))
 
+;; Grammar by a local model, see user-lisp/fate-prose.el.  Runs on save
+;; and after a pause in typing; C-c ! f applies a fix.
+(use-package fate-prose
+  :ensure nil
+  :after flycheck
+  :demand t)
+
 (use-package pele
   :vc (:url "https://github.com/LuciusChen/pele.el")
   :custom (pele-module-directory (no-littering-expand-var-file-name "pele/modules/"))
