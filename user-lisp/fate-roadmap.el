@@ -5,8 +5,9 @@
 ;; A roadmap is an Org outline: an initiative is a heading with a TODO
 ;; keyword (its phase), ASSIGNEE and EFFORT properties, an optional
 ;; HEALTH, and dated lines in its body ("<2026-10-13 Tue> Green light").
-;; ASSIGNEE is the one person directly responsible, the DRI; whoever
-;; helps is not planned here.
+;; ASSIGNEE is the one person directly responsible, the DRI, and EFFORT
+;; is that person's share.  Whoever else works on it is in TEAM, with
+;; their own effort: ":TEAM: Zhangxi 3m, Liying 2w".
 ;;
 ;; A file in `fate-roadmap-mode', which is Org mode plus what every
 ;; roadmap shares, needs no setup lines and opens its panel by itself.
@@ -90,10 +91,26 @@
     (and (string-match "[0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}" stamp)
          (match-string 0 stamp))))
 
+(defun fate/roadmap--team ()
+  "The TEAM of the entry at point as ((NAME . EFFORT)...), EFFORT a string.
+A member written without an effort has \"\"."
+  (mapcar (lambda (member)
+            (let ((words (split-string member)))
+              (if (and (cdr words)
+                       (ignore-errors (org-duration-to-minutes (car (last words)))))
+                  (cons (string-join (butlast words) " ") (car (last words)))
+                (cons (string-join words " ") ""))))
+          (split-string (or (fate/roadmap--prop "TEAM") "") "," t "[ \t]+")))
+
 (defun fate/roadmap--entry ()
   "The initiative at point as a plist, without its `:state'."
-  (let ((end (save-excursion (org-end-of-subtree t)))
-        updated note)
+  (let* ((end (save-excursion (org-end-of-subtree t)))
+         (owner (fate/roadmap--prop "ASSIGNEE"))
+         (own (fate/roadmap--minutes (fate/roadmap--prop "EFFORT")))
+         (team (mapcar (pcase-lambda (`(,who . ,effort))
+                         (cons who (fate/roadmap--minutes effort)))
+                       (fate/roadmap--team)))
+         updated note)
     (save-excursion
       (while (re-search-forward
               "^[ \t]*<\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}\\)[^>\n]*>[ \t]*\\(.*\\)"
@@ -104,8 +121,9 @@
     (list :title (substring-no-properties (org-get-heading t t t t))
           :phase (org-get-todo-state)
           :health (fate/roadmap--prop "HEALTH" t)
-          :owner (fate/roadmap--prop "ASSIGNEE")
-          :effort (fate/roadmap--minutes (fate/roadmap--prop "EFFORT"))
+          :owner owner
+          :shares (append (and owner (list (cons owner own))) team)
+          :effort (apply #'+ own (mapcar #'cdr team))
           :age (and updated (- (org-today) (org-time-string-to-absolute updated)))
           :note (or (fate/roadmap--prop "REMARK") note)
           :start (fate/roadmap--date "SCHEDULED")
@@ -129,7 +147,8 @@
   "Read the roadmap in BUFFER, by default the current one, into a plist.
 `:items' are the initiatives, most pressing first, each a plist with
 `:title' `:phase' `:state' `:owner' `:effort' `:age' `:note' `:start'
-`:deadline' `:pos'.
+`:deadline' `:pos', and `:shares', (NAME . MINUTES) for the DRI and each
+of the team; `:effort' is their total.
 `:people' are (NAME TOTAL (TITLE . MINUTES)...), heaviest first, counting
 started and unfinished work only.  `:capacity' is minutes or nil."
   (with-current-buffer (or buffer (current-buffer))
@@ -146,8 +165,8 @@ started and unfinished work only.  `:capacity' is minutes or nil."
         nil nil 'archive)
        (dolist (item (reverse items))
          (unless (memq (plist-get item :state) '(backlog done))
-           (when-let* ((who (plist-get item :owner)))
-             (push (cons (plist-get item :title) (plist-get item :effort))
+           (pcase-dolist (`(,who . ,minutes) (plist-get item :shares))
+             (push (cons (plist-get item :title) minutes)
                    (alist-get who people nil nil #'equal)))))
        (list :items (sort items
                           :key (lambda (item)
@@ -205,23 +224,23 @@ Effort is the total and is spread evenly from start to deadline.  Gives
   (let (loads)
     (dolist (item (plist-get model :items))
       (when-let* (((fate/roadmap-active-p item))
-                  (who (plist-get item :owner))
                   (start (plist-get item :start))
                   (deadline (plist-get item :deadline))
                   (from (org-time-string-to-absolute start))
                   (to (1+ (org-time-string-to-absolute deadline)))
-                  ;; Months of effort for each month of the span: people.
-                  (rate (/ (/ (plist-get item :effort) (org-duration-to-minutes "1m"))
-                           (fate/roadmap--months-between from to))))
-        (setf (alist-get who loads nil nil #'equal)
-              (cl-mapcar
-               #'+
-               (or (alist-get who loads nil nil #'equal)
-                   (make-list (length months) 0.0))
-               (mapcar (pcase-lambda (`(,first ,next ,_))
-                         (* rate (/ (float (max 0 (- (min to next) (max from first))))
-                                    (- next first))))
-                       months)))))
+                  (span (fate/roadmap--months-between from to)))
+        (pcase-dolist (`(,who . ,minutes) (plist-get item :shares))
+          ;; Months of effort for each month of the span: people.
+          (let ((rate (/ (/ minutes (org-duration-to-minutes "1m")) span)))
+            (setf (alist-get who loads nil nil #'equal)
+                  (cl-mapcar
+                   #'+
+                   (or (alist-get who loads nil nil #'equal)
+                       (make-list (length months) 0.0))
+                   (mapcar (pcase-lambda (`(,first ,next ,_))
+                             (* rate (/ (float (max 0 (- (min to next) (max from first))))
+                                        (- next first))))
+                           months)))))))
     (sort loads :key (lambda (load) (apply #'max (cdr load))) :reverse t)))
 
 (defun fate/roadmap-count (model state)
@@ -248,8 +267,10 @@ How long a month and a day are is the outline's own `org-duration-units'."
         (t (format "%dd ago" age))))
 
 (defun fate/roadmap-owner (item)
-  "Who is directly responsible for ITEM, in words."
-  (or (plist-get item :owner) "no DRI"))
+  "Who is directly responsible for ITEM, in words, and how many help."
+  (let ((team (- (length (plist-get item :shares)) (if (plist-get item :owner) 1 0))))
+    (concat (or (plist-get item :owner) "no DRI")
+            (and (> team 0) (format " +%d" team)))))
 
 (defun fate/roadmap-span (start deadline)
   "From START to DEADLINE, dates as \"2026-10-01\" or nil, as words."
@@ -611,7 +632,7 @@ TAB is `timeline', or anything else for the overview; the counts head both."
       (lambda ()
         (let* ((item (or (gethash (point) items) (fate/roadmap--entry)))
                (parts (delq nil
-                            (list (plist-get item :owner)
+                            (list (and (plist-get item :shares) (fate/roadmap-owner item))
                                   (and (> (plist-get item :effort) 0)
                                        (fate/roadmap-effort (plist-get item :effort)))
                                   (fate/roadmap-span (plist-get item :start)
@@ -798,6 +819,31 @@ The values that the outline allows complete; an empty one clears."
     (org-deadline nil (org-read-date nil nil nil "Deadline")))
   (fate/roadmap--edited))
 
+(defun fate/roadmap-set-member ()
+  "Put someone on the team of the initiative, with their effort.
+For someone already on it, change the effort; an empty one takes them off."
+  (interactive)
+  (fate/roadmap--ensure-target)
+  (org-with-point-at fate-roadmap--target
+    (let* ((team (fate/roadmap--team))
+           (who (completing-read
+                 "Team member: "
+                 (seq-uniq (append (mapcar #'car team)
+                                   (org-property-get-allowed-values nil "ASSIGNEE")))))
+           (effort (completing-read
+                    (format "Effort of %s (empty to take off the team): " who)
+                    (org-property-get-allowed-values nil "EFFORT")
+                    nil nil nil nil (alist-get who team nil nil #'equal))))
+      (setf (alist-get who team nil t #'equal)
+            (and (not (string-empty-p effort)) effort))
+      (if team
+          (org-entry-put nil "TEAM"
+                         (mapconcat (pcase-lambda (`(,name . ,share))
+                                      (string-trim (concat name " " share)))
+                                    team ", "))
+        (org-entry-delete nil "TEAM"))))
+  (fate/roadmap--edited))
+
 (defun fate/roadmap-update-here ()
   "File a dated line under the initiative."
   (interactive)
@@ -831,6 +877,8 @@ The values that the outline allows complete; an empty one clears."
     :description (lambda () (fate/roadmap--field-of "DRI" "ASSIGNEE")))
    ("e" fate/roadmap-set-effort :transient t
     :description (lambda () (fate/roadmap--field-of "Effort" "EFFORT")))
+   ("t" fate/roadmap-set-member :transient t
+    :description (lambda () (fate/roadmap--field-of "Team" "TEAM")))
    ("s" fate/roadmap-set-start :transient t
     :description (lambda () (fate/roadmap--field-of "Start" "SCHEDULED")))
    ("d" fate/roadmap-set-deadline :transient t

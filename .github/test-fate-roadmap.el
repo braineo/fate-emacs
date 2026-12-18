@@ -30,6 +30,7 @@
 :PROPERTIES:
 :ASSIGNEE: Bob
 :EFFORT:   2m
+:TEAM:     Ann 1m, Cy
 :END:
 *** Notes
 Not an initiative.
@@ -78,13 +79,15 @@ Not an initiative.
      ;; The newest dated line wins, wherever it stands.
      (should (equal (plist-get (funcall item "Alpha") :age) 0))
      (should (equal (plist-get (funcall item "Alpha") :note) "Fresh news"))
-     (should (equal (fate/roadmap-owner (funcall item "Beta")) "Bob"))
+     ;; Bob leads Beta; Ann's month on it is hers, and Cy's is not said.
+     (should (equal (fate/roadmap-owner (funcall item "Beta")) "Bob +2"))
+     (should (equal (fate/roadmap-effort (plist-get (funcall item "Beta") :effort)) "3m"))
      (should (equal (fate/roadmap-owner (funcall item "Delta")) "no DRI"))
      ;; Load counts started, unfinished work: not Zeta, not the archive.
      (should (equal (mapcar (lambda (person)
                               (list (car person) (fate/roadmap-effort (cadr person))))
                             (plist-get model :people))
-                    '(("Ann" "4m") ("Bob" "2.3m"))))
+                    '(("Ann" "5m") ("Bob" "2.3m") ("Cy" "–"))))
      (should (equal (fate/roadmap-effort (plist-get model :capacity)) "3m"))
      (should (equal (mapcar #'cadr (fate/roadmap-tiles model)) '(4 1 0 1 1 0)))
      (should-not (buffer-modified-p))
@@ -98,7 +101,7 @@ Not an initiative.
        (fate/roadmap--draw model)
        (goto-char (point-min))
        (should (search-forward "Ann" nil t))
-       (should (search-forward "4m / 3m" nil t))
+       (should (search-forward "5m / 3m" nil t))
        (should (search-forward "Gamma" nil t))
        (should (integerp (get-text-property (point) 'fate-roadmap-pos)))
        (should (search-forward "Fresh news" nil t))
@@ -186,6 +189,15 @@ Not an initiative.
      (should (equal (plist-get delta :phase) "BLOCK"))
      (should (equal (list (plist-get delta :start) (plist-get delta :deadline))
                     '("2030-01-01" "2030-03-31"))))
+   ;; A team member is added with an effort, changed, and taken off.
+   (frm-test--answering '("Bob" "1m" "Cy" "2w" "Bob" "3m" "Cy" "")
+     (dotimes (_ 4) (fate/roadmap-set-member)))
+   (should (equal (org-entry-get nil "TEAM") "Bob 3m"))
+   (should (equal (fate/roadmap-owner (frm-test--item "Delta")) "Ann +1"))
+   (should (equal (fate/roadmap-effort (plist-get (frm-test--item "Delta") :effort)) "5m"))
+   (frm-test--answering '("Bob" "")
+     (fate/roadmap-set-member))
+   (should-not (org-entry-get nil "TEAM"))
    ;; An empty answer clears the field.
    (frm-test--answering '("")
      (fate/roadmap-set-owner))
@@ -207,7 +219,7 @@ Not an initiative.
                                                        (line-end-position)))))
                       (string-trim (overlay-get overlay 'after-string))))))
      (should (equal (funcall summary "** IMPLEMENT Alpha") "Ann · 4m"))
-     (should (equal (funcall summary "** IMPLEMENT Beta") "Bob · 2m"))
+     (should (equal (funcall summary "** IMPLEMENT Beta") "Bob +2 · 3m"))
      (should-not (funcall summary "*** Notes"))
      (should-not (funcall summary "* Projects"))
      ;; The drawer is folded away.
@@ -228,7 +240,7 @@ Not an initiative.
    (should (equal (mapcar (lambda (person)
                             (list (car person) (fate/roadmap-effort (cadr person))))
                           (plist-get (fate/roadmap-read) :people))
-                  '(("Ann" "4m") ("Bob" "2.5m"))))
+                  '(("Ann" "5m") ("Bob" "2.5m") ("Cy" "–"))))
    (should (equal (fate/roadmap-effort (org-duration-to-minutes "10d")) "10d"))))
 
 (ert-deftest frm-months ()
@@ -247,7 +259,7 @@ Not an initiative.
              (months (fate/roadmap-months)))
         (should (equal (mapcar #'caddr months) '("Dec" "Jan" "Feb" "Mar" "Apr" "May")))
         ;; Ann's 4m over February and March is two people in each;
-        ;; Bob's undated work is not counted.
+        ;; undated work, hers on Beta and Bob's, is not counted.
         (pcase-let ((`((,who . ,loads)) (fate/roadmap-month-loads model months)))
           (should (equal who "Ann"))
           (should (equal (mapcar (lambda (load) (/ (round (* load 10)) 10.0)) loads)
