@@ -723,33 +723,44 @@ line 12
       (execute-kbd-macro (kbd "n"))
       (should (equal (cdr (fate/review--row (point))) '(new 13)))
       (should (= (current-column) column))
-      ;; Past the thread, which is not one, and into the next file,
-      ;; where a line that is gone and the one in its place are one.
+      ;; Past the thread, which is not one, to the next file's heading,
+      ;; as Magit's n, and into the file, where a line that is gone and
+      ;; the one in its place are one.
       (execute-kbd-macro (kbd "n"))
       (should (equal (cdr (fate/review--row (point))) '(new 14)))
+      (execute-kbd-macro (kbd "n"))
+      (should (string-match-p "\\`○ M g\\.txt" (thing-at-point 'line)))
       (execute-kbd-macro (kbd "n"))
       (should (equal (fate/review--row (point) 'old)
                      (list (fate/review--file "g.txt") 'old 1)))
       (should-error (fate/review-next-change) :type 'user-error)
-      ;; Back to where this one begins, then to the ones before.
+      ;; Back to where this one begins, its heading, then the ones before.
       (forward-line 1)
       (move-to-column column)
       (execute-kbd-macro (kbd "p"))
       (should (equal (cdr (fate/review--row (point) 'old)) '(old 1)))
+      (execute-kbd-macro (kbd "p"))
+      (should (string-match-p "\\`○ M g\\.txt" (thing-at-point 'line)))
       (execute-kbd-macro (kbd "p"))
       (should (equal (cdr (fate/review--row (point))) '(new 14)))
       ;; In the first column, which there is the old side: both lines
       ;; are on one row.
       (execute-kbd-macro (kbd "p"))
       (should (equal (cdr (fate/review--row (point))) '(old 13)))
+      (execute-kbd-macro (kbd "p"))
+      (should (string-match-p "\\`○ M f\\.el" (thing-at-point 'line)))
       (should-error (fate/review-previous-change) :type 'user-error)
-      (should (equal (cdr (fate/review--row (point))) '(old 13)))
+      (should (string-match-p "\\`○ M f\\.el" (thing-at-point 'line)))
       ;; Rows reach across the window, so point keeps its column, and
-      ;; a short line on the way would not take it out of it either.
+      ;; a short line on the way, a heading too, would not take it out
+      ;; of it either.
+      (execute-kbd-macro (kbd "n"))
       (move-to-column column)
-      (execute-kbd-macro (kbd "n n"))
+      (execute-kbd-macro (kbd "n n n"))
+      (should (equal (cdr (fate/review--row (point) 'old)) '(old 1)))
       (should (= (current-column) column))
-      (execute-kbd-macro (kbd "p p"))
+      (execute-kbd-macro (kbd "p p p"))
+      (should (equal (cdr (fate/review--row (point))) '(new 13)))
       (move-to-column column)
       (execute-kbd-macro (kbd "n n p p"))
       (should (equal (cdr (fate/review--row (point))) '(new 13)))
