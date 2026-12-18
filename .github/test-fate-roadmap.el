@@ -222,6 +222,12 @@ Not an initiative.
      (should (equal (funcall summary "** IMPLEMENT Beta") "Bob +2 · 3m"))
      (should-not (funcall summary "*** Notes"))
      (should-not (funcall summary "* Projects"))
+     ;; The cursor at the end of a heading sits before its summary.
+     (funcall summary "** IMPLEMENT Alpha")
+     (should (get-text-property
+              0 'cursor
+              (seq-some (lambda (o) (overlay-get o 'after-string))
+                        (overlays-in (line-end-position) (line-end-position)))))
      ;; The drawer is folded away.
      (funcall summary "** IMPLEMENT Alpha")
      (forward-line 1)

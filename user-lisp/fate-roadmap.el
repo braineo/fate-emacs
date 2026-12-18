@@ -641,8 +641,12 @@ TAB is `timeline', or anything else for the overview; the counts head both."
             (let ((overlay (make-overlay (line-end-position) (line-end-position))))
               (overlay-put overlay 'fate-roadmap-summary t)
               (overlay-put overlay 'after-string
-                           (propertize (concat "   " (string-join parts " · "))
-                                       'face 'shadow))))))
+                           (concat
+                            ;; Point at the end of the heading shows the
+                            ;; cursor here, before the summary, not after it.
+                            (propertize " " 'cursor t)
+                            (propertize (concat "  " (string-join parts " · "))
+                                        'face 'shadow)))))))
       nil nil 'archive))))
 
 (defun fate/roadmap--idle (source)
