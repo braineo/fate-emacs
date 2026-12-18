@@ -347,36 +347,211 @@ SYNTAX is where in it there is syntax that is not prose."
             (length> tokens 3))
      collect (list beg end (list fate-prose-model style text kind format) syntax))))
 
-(defun fate-prose--hunks (old new)
-  "Return the runs of tokens that differ between token vectors OLD and NEW.
-Each is (I0 I1 J0 J1): OLD's tokens I0 to I1 became NEW's J0 to J1."
-  (let* ((n (length old))
-         (m (length new))
-         ;; (aref lcs (+ (* i (1+ m)) j)): longest common run of the
-         ;; tokens from I in OLD and from J in NEW
-         (lcs (make-vector (* (1+ n) (1+ m)) 0))
-         (same (lambda (i j) (equal (car (aref old i)) (car (aref new j)))))
-         hunks run)
+;;;; Diff
+
+;; The corrections are what a diff of the text and the model's copy of
+;; it finds.  A plain diff finds where they differ, then each region is
+;; aligned and split into corrections in the manner of ERRANT, which
+;; grammar-correction research uses to compare a sentence with its
+;; correction (Bryant, Felice and Briscoe, 2017).
+
+(defun fate-prose--lcs-table (a b)
+  "Return the table of what the sequences A and B have in common.
+Row I, column J holds the length of the longest subsequence that A
+from I on and B from J on have in common."
+  (let* ((n (length a))
+         (m (length b))
+         (table (make-vector (1+ n) nil)))
+    (dotimes (i (1+ n))
+      (aset table i (make-vector (1+ m) 0)))
     (cl-loop for i from (1- n) downto 0 do
              (cl-loop for j from (1- m) downto 0 do
-                      (aset lcs (+ (* i (1+ m)) j)
-                            (if (funcall same i j)
-                                (1+ (aref lcs (+ (* (1+ i) (1+ m)) j 1)))
-                              (max (aref lcs (+ (* (1+ i) (1+ m)) j))
-                                   (aref lcs (+ (* i (1+ m)) j 1)))))))
-    (let ((i 0) (j 0))
-      (while (or (< i n) (< j m))
-        (if (and (< i n) (< j m) (funcall same i j))
-            (setq run nil i (1+ i) j (1+ j))
-          (unless run
-            (push (setq run (list i i j j)) hunks))
-          (if (and (< i n)
-                   (or (= j m)
-                       (>= (aref lcs (+ (* (1+ i) (1+ m)) j))
-                           (aref lcs (+ (* i (1+ m)) j 1)))))
-              (setf (nth 1 run) (cl-incf i))
-            (setf (nth 3 run) (cl-incf j))))))
-    (nreverse hunks)))
+                      (aset (aref table i) j
+                            (if (equal (elt a i) (elt b j))
+                                (1+ (aref (aref table (1+ i)) (1+ j)))
+                              (max (aref (aref table (1+ i)) j)
+                                   (aref (aref table i) (1+ j)))))))
+    table))
+
+(defun fate-prose--regions (old new)
+  "Return where the vectors of words OLD and NEW differ.
+Each region is (I0 I1 J0 J1): OLD's words I0 to I1 became NEW's J0 to
+J1."
+  (let ((table (fate-prose--lcs-table old new))
+        (n (length old))
+        (m (length new))
+        (i 0)
+        (j 0)
+        regions)
+    (cl-flet ((done () (and (= i n) (= j m)))
+              (same () (and (< i n) (< j m) (equal (aref old i) (aref new j))))
+              (in-common (i j) (aref (aref table i) j)))
+      (while (not (done))
+        (if (same)
+            (setq i (1+ i) j (1+ j))
+          (let ((i0 i) (j0 j))
+            (while (not (or (done) (same)))
+              ;; drop OLD's word or take NEW's, whichever leaves more
+              ;; in common
+              (if (and (< i n)
+                       (or (= j m) (>= (in-common (1+ i) j) (in-common i (1+ j)))))
+                  (setq i (1+ i))
+                (setq j (1+ j))))
+            (push (list i0 i j0 j) regions)))))
+    (nreverse regions)))
+
+(defun fate-prose--join (regions)
+  "Join the REGIONS that have a single word between them.
+Two words that swap places differ in two regions, one on each side of
+the word they share, which joined are one swap."
+  (let (joined)
+    (pcase-dolist (`(,i0 ,i1 ,j0 ,j1) regions)
+      (pcase (car joined)
+        ((and `(,pi0 ,pi1 ,pj0 ,pj1)
+              (guard (and (= (- i0 pi1) 1) (= (- j0 pj1) 1))))
+         (setcar joined (list pi0 i1 pj0 j1)))
+        (_ (push (list i0 i1 j0 j1) joined))))
+    (nreverse joined)))
+
+(defun fate-prose--similarity (a b)
+  "Return how alike the words A and B are, from 0 to 1, case aside.
+It is the share of their letters in common, as Python's difflib rates
+two strings and ERRANT two words."
+  (let ((a (downcase a))
+        (b (downcase b)))
+    (if (equal a b)
+        1.0
+      (/ (* 2.0 (aref (aref (fate-prose--lcs-table a b) 0) 0))
+         (+ (length a) (length b))))))
+
+(defun fate-prose--align (old new)
+  "Align the vectors of words OLD and NEW, and return the steps.
+Each step is (OP I J): OP is `match', `sub', `ins', `del' or `swap',
+and I and J are where it starts in OLD and NEW.  As in ERRANT, this is
+the Damerau-Levenshtein distance with a substitution that costs less
+the more alike the two words are, so that a misspelt word is paired
+with its correction and not with the word next to it."
+  (let* ((n (length old))
+         (m (length new))
+         ;; row I, column J: (COST . OP), the cheapest way to turn OLD's
+         ;; first I words into NEW's first J, and its last step
+         (table (make-vector (1+ n) nil)))
+    (dotimes (i (1+ n))
+      (aset table i (make-vector (1+ m) nil)))
+    (cl-flet ((cost (i j) (car (aref (aref table i) j)))
+              (cheapest (&rest choices)
+                ;; on a tie the first, so a match beats a substitution
+                (seq-reduce (lambda (best choice)
+                              (if (and choice (or (null best) (< (car choice) (car best))))
+                                  choice
+                                best))
+                            choices nil)))
+      (dotimes (i (1+ n))
+        (dotimes (j (1+ m))
+          (aset (aref table i) j
+                (if (= 0 i j)
+                    (cons 0 nil)
+                  (cheapest
+                   (and (> i 0) (> j 0)
+                        (equal (aref old (1- i)) (aref new (1- j)))
+                        (cons (cost (1- i) (1- j)) 'match))
+                   (and (> i 1) (> j 1)
+                        (equal (aref old (- i 1)) (aref new (- j 2)))
+                        (equal (aref old (- i 2)) (aref new (- j 1)))
+                        (cons (1+ (cost (- i 2) (- j 2))) 'swap))
+                   ;; just under a deletion and an insertion, for the
+                   ;; least alike
+                   (and (> i 0) (> j 0)
+                        (cons (+ (cost (1- i) (1- j))
+                                 (* 1.99 (- 1 (fate-prose--similarity
+                                               (aref old (1- i)) (aref new (1- j))))))
+                              'sub))
+                   (and (> i 0) (cons (1+ (cost (1- i) j)) 'del))
+                   (and (> j 0) (cons (1+ (cost i (1- j))) 'ins))))))))
+    (let ((i n) (j m) steps)
+      (while (> (+ i j) 0)
+        (let ((op (cdr (aref (aref table i) j))))
+          (pcase-exhaustive op
+            ('swap (setq i (- i 2) j (- j 2)))
+            ((or 'match 'sub) (setq i (1- i) j (1- j)))
+            ('del (setq i (1- i)))
+            ('ins (setq j (1- j))))
+          (push (list op i j) steps)))
+      steps)))
+
+(defun fate-prose--split (steps old new)
+  "Group the alignment STEPS of OLD and NEW into corrections.
+Each is (I0 I1 J0 J1), as `fate-prose--regions' gives them.  As
+ERRANT merges, a misspelling, an inflection or a change of case, a
+substitution of a word much like the one it replaces, is a
+correction of its own, and so is a swap; words added, removed or
+replaced by unlike ones next to each other are one correction.  So are
+neighbours that spell the same without spaces, as \"more over\" and
+\"moreover\" do."
+  (let (corrections open)
+    (pcase-dolist (`(,op ,i ,j) steps)
+      (pcase op
+        ('match (setq open nil))
+        ((or 'swap
+             (and 'sub (guard (>= (fate-prose--similarity (aref old i) (aref new j))
+                                  0.5))))
+         (let ((width (if (eq op 'swap) 2 1)))
+           (push (setq open (list i (+ i width) j (+ j width))) corrections)))
+        (_
+         (unless open
+           (push (setq open (list i i j j)) corrections))
+         (unless (eq op 'ins) (setf (nth 1 open) (1+ i)))
+         (unless (eq op 'del) (setf (nth 3 open) (1+ j))))))
+    (let (merged)
+      (pcase-dolist (`(,i0 ,i1 ,j0 ,j1) (nreverse corrections))
+        (pcase (car merged)
+          ((and `(,pi0 ,pi1 ,pj0 ,pj1)
+                (guard (and (= pi1 i0) (= pj1 j0)
+                            (string-equal-ignore-case
+                             (apply #'concat (append (seq-subseq old pi0 i1) nil))
+                             (apply #'concat (append (seq-subseq new pj0 j1) nil))))))
+           (setcar merged (list pi0 i1 pj0 j1)))
+          (_ (push (list i0 i1 j0 j1) merged))))
+      (nreverse merged))))
+
+(defun fate-prose--edit (old new correction i0 i1 j0 j1)
+  "Return (START STOP SUGGESTION) for a correction in the buffer.
+OLD's tokens I0 to I1 become NEW's J0 to J1: OLD and NEW are vectors of
+tokens, and NEW's are in CORRECTION."
+  ;; A word only added or only taken out is shown with the word before
+  ;; it, which also brings the space between them along.
+  (when (or (= i0 i1) (= j0 j1))
+    (if (and (> i0 0) (> j0 0))
+        (setq i0 (1- i0) j0 (1- j0))
+      (setq i1 (1+ i1) j1 (1+ j1))))
+  (when (and (< i0 i1) (<= i1 (length old)) (<= j1 (length new)))
+    (list (nth 1 (aref old i0))
+          (nth 2 (aref old (1- i1)))
+          (if (= j0 j1)
+              ""
+            (replace-regexp-in-string
+             "[ \t\n]+" " "
+             (substring correction (nth 1 (aref new j0)) (nth 2 (aref new (1- j1)))))))))
+
+(defun fate-prose--wanted-p (edit kind syntax)
+  "Return non-nil if EDIT, (START STOP SUGGESTION), is a correction to make.
+KIND is the kind of text it is in, and SYNTAX is where in it there is
+syntax that is not prose."
+  (pcase-let ((`(,start ,stop ,suggestion) edit))
+    (let ((text (buffer-substring-no-properties start stop)))
+      (not (or
+            ;; gemma spells a symbol out, an arrow as $\rightarrow$,
+            ;; whatever it is told
+            (and (not (string-match-p "[[:alnum:]]" text))
+                 (string-match-p "[[:alnum:]]" suggestion))
+            ;; and corrects code, URLs and markup
+            (cl-some (pcase-lambda (`(,sbeg . ,send))
+                       (and (< start send) (< sbeg stop)))
+                     syntax)
+            ;; and puts a heading in title case, however it is told: the
+            ;; case of a heading is its writer's choice
+            (and (memq kind '(heading title))
+                 (string-equal-ignore-case text suggestion)))))))
 
 (defun fate-prose--edits (beg end correction kind syntax)
   "Return (START STOP SUGGESTION) for each change CORRECTION makes.
@@ -384,48 +559,25 @@ CORRECTION is the model's copy of the text of KIND between BEG and END,
 and SYNTAX is where in it there is syntax that is not prose."
   (let* ((old (fate-prose--tokens (buffer-substring-no-properties beg end) beg))
          (new (fate-prose--tokens correction))
-         (hunks (fate-prose--hunks old new)))
-    ;; Rewriting most of it is an answer to the paragraph or a
-    ;; paraphrase of it, not a correction.
-    (unless (> (* 2 (cl-loop for (i0 i1) in hunks sum (- i1 i0))) (length old))
+         (old-words (vconcat (mapcar #'car old)))
+         (new-words (vconcat (mapcar #'car new)))
+         (regions (fate-prose--regions old-words new-words)))
+    ;; Rewriting most of it is an answer to the text or a paraphrase
+    ;; of it, not a correction.
+    (unless (> (* 2 (cl-loop for (i0 i1) in regions sum (- i1 i0)))
+               (length old))
       (cl-loop
-       for (i0 i1 j0 j1) in hunks
-       ;; A word only added or only taken out is shown with the word
-       ;; before it, which also brings the space between them along.
-       when (or (= i0 i1) (= j0 j1))
-       do (if (and (> i0 0) (> j0 0))
-              (setq i0 (1- i0) j0 (1- j0))
-            (setq i1 (1+ i1) j1 (1+ j1)))
-       when (and (< i0 i1) (<= i1 (length old)) (<= j1 (length new)))
-       collect (list (nth 1 (aref old i0))
-                     (nth 2 (aref old (1- i1)))
-                     (if (= j0 j1)
-                         ""
-                       (replace-regexp-in-string
-                        "[ \t\n]+" " "
-                        (substring correction (nth 1 (aref new j0))
-                                   (nth 2 (aref new (1- j1)))))))
-       into edits
-       finally return
-       ;; gemma spells a symbol out, an arrow as $\rightarrow$, whatever
-       ;; it is told: a symbol that turns into words is no correction
-       (cl-remove-if
-        (pcase-lambda (`(,start ,stop ,suggestion))
-          (or (and (not (string-match-p
-                         "[[:alnum:]]"
-                         (buffer-substring-no-properties start stop)))
-                   (string-match-p "[[:alnum:]]" suggestion))
-              ;; the model also corrects code, URLs and markup
-              (cl-some (pcase-lambda (`(,sbeg . ,send))
-                         (and (< start send) (< sbeg stop)))
-                       syntax)
-              ;; and puts a heading in title case, however it is told:
-              ;; the case of a heading is its writer's choice
-              (and (memq kind '(heading title))
-                   (string-equal-ignore-case
-                    (buffer-substring-no-properties start stop)
-                    suggestion))))
-        edits)))))
+       for (i0 i1 j0 j1) in (fate-prose--join regions)
+       for old-part = (seq-subseq old-words i0 i1)
+       for new-part = (seq-subseq new-words j0 j1)
+       nconc (cl-loop
+              for (a0 a1 b0 b1) in (fate-prose--split
+                                    (fate-prose--align old-part new-part)
+                                    old-part new-part)
+              for edit = (fate-prose--edit old new correction
+                                           (+ i0 a0) (+ i0 a1) (+ j0 b0) (+ j0 b1))
+              when (and edit (fate-prose--wanted-p edit kind syntax))
+              collect edit)))))
 
 (defun fate-prose--issues ()
   "Return (START STOP SUGGESTION) for each cached correction in the buffer."
