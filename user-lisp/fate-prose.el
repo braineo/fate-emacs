@@ -181,8 +181,11 @@ positions in STRING plus OFFSET."
 (defconst fate-prose--org-verbatim
   (rx (or (regexp fate-prose--verbatim)
           (seq (group-n 2 (any "=~")) (not (any space "=~"))
-               (*? (not (any "\n"))) (backref 2))))
-  "As `fate-prose--verbatim', with Org's =verbatim= and ~code~ as well.")
+               (*? (not (any "\n"))) (backref 2))
+          ;; <2026-05-22 Fri>, [2026-05-22 Fri 10:00], with a repeater
+          (seq (any "<[") (= 4 digit) "-" (= 2 digit) "-" (= 2 digit)
+               (*? (not (any "\n<>[]"))) (any ">]"))))
+  "As `fate-prose--verbatim', with Org's =verbatim=, ~code~ and dates.")
 
 (defun fate-prose--verbatim-re ()
   "Return the regexp for code and math in the current buffer."
