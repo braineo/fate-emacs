@@ -122,7 +122,9 @@
   ;; A lambda in :hook doesn't imply deferral; without this org loads at startup.
   :defer t
   :hook ((org-mode . (lambda () (setq-local fill-column 120)))
-         (org-mode . fate-currency-hover-mode))
+         (org-mode . fate-currency-hover-mode)
+         ;; `showeverything' startup skips folding :ARCHIVE: trees; fold them anyway.
+         (org-mode . (lambda () (org-fold-hide-archived-subtrees (point-min) (point-max)))))
   :config
   (add-to-list 'org-export-backends 'pandoc)
   (dolist (lang-mode '(("bash" . bash-ts)
