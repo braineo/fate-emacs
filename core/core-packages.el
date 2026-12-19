@@ -31,6 +31,8 @@
 
 (setopt package-archives '(("gnu"   . "https://elpa.gnu.org/packages/")
                            ("melpa" . "https://melpa.org/packages/"))
+        ;; MELPA's date versions (2024…) outrank GNU's 3.x, so pin to GNU.
+        package-pinned-packages '((which-key . "gnu"))
         use-package-always-ensure t
         use-package-vc-prefer-newest t)
 (when (file-readable-p custom-file) (load custom-file))
@@ -38,7 +40,9 @@
 ;; Built-ins with newer ELPA releases.  `:ensure' and `package-install' never
 ;; replace an active built-in, `package-upgrade' does; `package-upgrade-all'
 ;; keeps them current afterwards.  Runs after custom-file so the selection sticks.
-(dolist (pkg '(which-key editorconfig xref))
+(defvar fate-upgraded-builtins '(which-key editorconfig xref tramp)
+  "Built-ins kept on their ELPA release.  `make prune' keeps these too.")
+(dolist (pkg fate-upgraded-builtins)
   (unless (assq pkg package-alist)
     (unless (assq pkg package-archive-contents) (package-refresh-contents))
     (package-upgrade pkg)))

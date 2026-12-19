@@ -7,8 +7,8 @@
 ;; installed packages nothing needs, after asking.
 ;;
 ;; Only top-level `use-package' forms count: a package you only use via M-x
-;; with no `use-package' line is removed.  ELPA copies of built-ins (eglot,
-;; project, ...) are never touched.
+;; with no `use-package' line is removed.  So is an ELPA copy of a built-in,
+;; unless it is in `fate-upgraded-builtins' or something kept needs it.
 
 (defvar prune--used nil)
 
@@ -32,13 +32,12 @@
 
 (setq package-selected-packages
       (sort (delete-dups (seq-filter (lambda (p) (and p (symbolp p) (not (eq p t))))
-                                     prune--used))
+                                     (append fate-upgraded-builtins prune--used)))
             #'string<))
 ;; Not `package-autoremove': it deletes in alist order and errors when a
 ;; removable package (flymake) is a dep of one not yet deleted (eglot).
 ;; Everything here is unneeded, so force past that check.
-(let ((removable (seq-remove (lambda (p) (package-built-in-p (package-desc-name p)))
-                             (package--removable-packages))))
+(let ((removable (package--removable-packages)))
   (if (not removable)
       (message "Nothing to remove")
     (when (y-or-n-p (format "Delete %d packages (%s)? " (length removable)
