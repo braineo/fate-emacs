@@ -28,9 +28,11 @@
 ;; to the outline, so it needs no source blocks or stored tables.
 ;;
 ;; The panel is text with faces; the load bars are inline SVG.  In it,
-;; TAB switches between its two tabs, the overview and the timeline; RET
-;; visits the initiative, g redraws, u files an update, e opens the
-;; menu and R starts a review.
+;; TAB switches between its two tabs, the overview and the timeline; n
+;; and p move between initiatives, SPC shows one in the outline and
+;; stays, RET goes there, g redraws, u files an update on it, e opens
+;; its menu and R starts a review.  Every key on a row first shows its
+;; initiative in the outline, and then acts on what the outline shows.
 ;;
 ;; `fate/portfolio-review' is the weekly pass over the outline: it shows
 ;; each started initiative in turn, the quietest first, with its menu.
@@ -638,7 +640,8 @@ TAB is `timeline', or anything else for the overview; the counts head both."
                         ((memq urgency '(backlog done)))
                         ((not (eq section urgency))))
               (setq section urgency)
-              (fate/portfolio--heading (if (eq urgency 'done) " Done" " Not started")))
+              (fate/portfolio--heading (if (eq urgency 'done) " Done" " Not started"))
+              (setq from (point)))
             (insert " " (make-string indent ?\s)
                     (propertize "●" 'face `(:foreground ,(fate/portfolio-color state))) " "
                     (propertize (truncate-string-to-width (plist-get item :title)
@@ -664,18 +667,41 @@ TAB is `timeline', or anything else for the overview; the counts head both."
 ;;; The panel
 
 (defun fate/portfolio-visit (source pos)
-  "Show the initiative at POS of the outline SOURCE."
-  (pop-to-buffer source)
-  (goto-char pos)
-  (org-fold-show-context)
-  (recenter 2))
+  "Show POS of the outline SOURCE in its window; return a marker there."
+  (with-selected-window (display-buffer source '(display-buffer-reuse-window))
+    (goto-char pos)
+    (org-fold-show-context)
+    (recenter 2)
+    (point-marker)))
 
-(defun fate/portfolio-visit-at-point ()
-  "Show the initiative on this line in the outline."
-  (interactive)
+(defun fate/portfolio--row ()
+  "Marker at the initiative of this panel row, shown in the outline.
+This is the one way from the panel to the outline: what a key does to
+a row, it does to the initiative the outline now shows."
   (fate/portfolio-visit fate-portfolio--source
-                      (or (get-text-property (point) 'fate-portfolio-pos)
-                          (user-error "No initiative here"))))
+                        (or (get-text-property (point) 'fate-portfolio-pos)
+                            (user-error "No initiative here"))))
+
+(defun fate/portfolio-show ()
+  "Show the initiative of this row in the outline; stay in the panel."
+  (interactive)
+  (fate/portfolio--row))
+
+(defun fate/portfolio-goto ()
+  "Go to the initiative of this row in the outline."
+  (interactive)
+  (pop-to-buffer (marker-buffer (fate/portfolio--row))))
+
+(defun fate/portfolio-next ()
+  "Move to the next initiative of the panel."
+  (interactive)
+  (when-let* ((match (text-property-search-forward 'fate-portfolio-pos nil nil t)))
+    (goto-char (prop-match-beginning match))))
+
+(defun fate/portfolio-previous ()
+  "Move to the previous initiative of the panel."
+  (interactive)
+  (text-property-search-backward 'fate-portfolio-pos nil nil t))
 
 (defun fate/portfolio-redraw ()
   "Redraw this panel from its outline."
@@ -710,9 +736,12 @@ TAB is `timeline', or anything else for the overview; the counts head both."
 
 (defvar-keymap fate-portfolio-view-mode-map
   "TAB" #'fate/portfolio-next-tab
-  "RET" #'fate/portfolio-visit-at-point
+  "n" #'fate/portfolio-next
+  "p" #'fate/portfolio-previous
+  "SPC" #'fate/portfolio-show
+  "RET" #'fate/portfolio-goto
   "g" #'fate/portfolio-redraw
-  "u" #'fate/portfolio-update
+  "u" #'fate/portfolio-update-here
   "e" #'fate/portfolio-menu
   "R" #'fate/portfolio-review)
 
@@ -882,10 +911,8 @@ are its own."
 
 (defun fate/portfolio--find-target ()
   "Marker at the initiative on this panel row or around point."
-  (if-let* ((source fate-portfolio--source))
-      (let ((pos (or (get-text-property (point) 'fate-portfolio-pos)
-                     (user-error "No initiative here"))))
-        (with-current-buffer source (copy-marker pos)))
+  (if fate-portfolio--source
+      (fate/portfolio--row)
     (copy-marker (or (fate/portfolio--initiative)
                      (user-error "Not in an initiative")))))
 
@@ -905,9 +932,12 @@ are its own."
   "Read a value for PROPERTY of the initiative with PROMPT and set it.
 The values that the outline allows complete; an empty one clears."
   (fate/portfolio--ensure-target)
-  (org-with-point-at fate-portfolio--target
-    (let ((value (completing-read (format "%s (empty to clear): " prompt)
-                                  (org-property-get-allowed-values nil property))))
+  ;; Read before going to the initiative: while the minibuffer is up,
+  ;; the outline's window can put its own point back into the buffer.
+  (let ((value (completing-read (format "%s (empty to clear): " prompt)
+                                (org-with-point-at fate-portfolio--target
+                                  (org-property-get-allowed-values nil property)))))
+    (org-with-point-at fate-portfolio--target
       (if (string-empty-p value)
           (org-entry-delete nil property)
         (org-entry-put nil property value))))
@@ -932,24 +962,30 @@ The values that the outline allows complete; an empty one clears."
   "Move the initiative to another phase."
   (interactive)
   (fate/portfolio--ensure-target)
-  (org-with-point-at fate-portfolio--target
-    (org-todo (completing-read "Phase: " org-todo-keywords-1 nil t)))
+  (let ((phase (completing-read "Phase: "
+                                (buffer-local-value 'org-todo-keywords-1
+                                                    (marker-buffer fate-portfolio--target))
+                                nil t)))
+    (org-with-point-at fate-portfolio--target
+      (org-todo phase)))
   (fate/portfolio--edited))
 
 (defun fate/portfolio-set-start ()
   "Set when work on the initiative starts."
   (interactive)
   (fate/portfolio--ensure-target)
-  (org-with-point-at fate-portfolio--target
-    (org-schedule nil (org-read-date nil nil nil "Start")))
+  (let ((date (org-read-date nil nil nil "Start")))
+    (org-with-point-at fate-portfolio--target
+      (org-schedule nil date)))
   (fate/portfolio--edited))
 
 (defun fate/portfolio-set-deadline ()
   "Set when the initiative should be done."
   (interactive)
   (fate/portfolio--ensure-target)
-  (org-with-point-at fate-portfolio--target
-    (org-deadline nil (org-read-date nil nil nil "Deadline")))
+  (let ((date (org-read-date nil nil nil "Deadline")))
+    (org-with-point-at fate-portfolio--target
+      (org-deadline nil date)))
   (fate/portfolio--edited))
 
 (defun fate/portfolio-set-member ()
@@ -957,18 +993,19 @@ The values that the outline allows complete; an empty one clears."
 For someone already on it, change the effort; an empty one takes them off."
   (interactive)
   (fate/portfolio--ensure-target)
-  (org-with-point-at fate-portfolio--target
-    (let* ((team (fate/portfolio--team))
-           (who (completing-read
-                 "Team member: "
-                 (seq-uniq (append (mapcar #'car team)
-                                   (org-property-get-allowed-values nil "ASSIGNEE")))))
-           (effort (completing-read
-                    (format "Effort of %s (empty to take off the team): " who)
-                    (org-property-get-allowed-values nil "EFFORT")
-                    nil nil nil nil (alist-get who team nil nil #'equal))))
-      (setf (alist-get who team nil t #'equal)
-            (and (not (string-empty-p effort)) effort))
+  (pcase-let* ((`(,team ,people ,efforts)
+                (org-with-point-at fate-portfolio--target
+                  (list (fate/portfolio--team)
+                        (org-property-get-allowed-values nil "ASSIGNEE")
+                        (org-property-get-allowed-values nil "EFFORT"))))
+               (who (completing-read "Team member: "
+                                     (seq-uniq (append (mapcar #'car team) people))))
+               (effort (completing-read
+                        (format "Effort of %s (empty to take off the team): " who)
+                        efforts nil nil nil nil (alist-get who team nil nil #'equal))))
+    (setf (alist-get who team nil t #'equal)
+          (and (not (string-empty-p effort)) effort))
+    (org-with-point-at fate-portfolio--target
       (if team
           (org-entry-put nil "TEAM"
                          (mapconcat (pcase-lambda (`(,name . ,share))
@@ -1104,6 +1141,7 @@ line on it and goes on, n goes on without one, q stops."
   "Show the initiative the review is at, with its menu."
   (if-let* ((marker (car fate-portfolio--walk)))
       (progn (fate/portfolio-visit (marker-buffer marker) marker)
+             (pop-to-buffer (marker-buffer marker))
              (call-interactively #'fate/portfolio-menu))
     (message "Review done: %d initiatives" fate-portfolio--walk-size)))
 
@@ -1145,9 +1183,9 @@ An empty line files nothing."
 ;;;###autoload
 (defun fate/portfolio-capture-target ()
   "Go to an unfinished initiative read from the minibuffer.
-In a panel the default is the initiative at point; from the menu it is
-the menu's initiative, unasked.  A target function for `org-capture',
-which then puts its text at the end of the entry."
+From the menu or a panel row it is that initiative, unasked.  A target
+function for `org-capture', which then puts its text at the end of the
+entry."
   (if-let* ((marker fate-portfolio--capture-at))
       (progn (set-buffer (marker-buffer marker))
              (widen)
@@ -1156,21 +1194,16 @@ which then puts its text at the end of the entry."
 
 (defun fate/portfolio--ask-target ()
   "Go to an unfinished initiative read from the minibuffer."
-  (let* ((here (get-text-property (point) 'fate-portfolio-pos))
-         (outline (fate/portfolio--outline))
+  (let* ((outline (fate/portfolio--outline))
          (items (seq-remove (lambda (item) (eq (plist-get item :state) 'done))
                             (plist-get (fate/portfolio-read outline) :items)))
-         (titles (mapcar (lambda (item) (plist-get item :title)) items))
-         (default (and here (plist-get (seq-find (lambda (item)
-                                                   (eql (plist-get item :pos) here))
-                                                 items)
-                                       :title)))
          (title (completing-read
-                 (format-prompt "Update on" default)
+                 "Update on: "
                  ;; Keep the panel's order: most pressing first.
                  (completion-table-with-metadata
-                  titles '((display-sort-function . identity)))
-                 nil t nil nil default)))
+                  (mapcar (lambda (item) (plist-get item :title)) items)
+                  '((display-sort-function . identity)))
+                 nil t)))
     (set-buffer outline)
     (widen)
     (goto-char (plist-get (seq-find (lambda (item) (equal (plist-get item :title) title))
