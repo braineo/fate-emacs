@@ -25,9 +25,14 @@
   (("C-x g" . magit-status)
    ("s-m" . magit-file-dispatch)))
 
-(use-package magit-todos
-  :disabled
-  :hook (magit-mode . magit-todos-mode))
+(use-package fate-todos
+  :ensure nil
+  :after magit
+  :init
+  ;; Not `:bind': that would defer the package past `:after magit'.
+  (autoload 'fate/todos-consult "fate-todos" nil t)
+  (keymap-global-set "M-s t" #'fate/todos-consult)
+  :config (fate-todos-mode 1))
 
 (use-package forge
   :after magit
