@@ -608,19 +608,40 @@ item, use the occurrence of its text nearest to the old line."
     (with-no-warnings (if (fboundp 'org-fold-show-entry) (org-fold-show-entry) (org-show-entry))))
   (when (fboundp 'reveal-post-command) (ignore-errors (reveal-post-command))))
 
+(defvar fate-todos--peek-window nil "Window SPC peeks in, reused by the next peek.")
+(defvar fate-todos--peek-buffer nil "Buffer opened only for a peek, killed by the next.")
+
 (defun fate/todos--show-item (it peek)
   "Show IT.  With PEEK, display it in another window (never the status
-window, even in a frame too small to split) and keep focus here."
-  (let ((buf (find-file-noselect (expand-file-name (nth 0 it) (magit-toplevel)))))
+window, even in a frame too small to split) and keep focus here.
+Successive peeks reuse one window and keep at most one buffer that was
+opened just for peeking, so SPC down a list neither splits the frame
+again nor piles up file buffers."
+  (let* ((file (expand-file-name (nth 0 it) (magit-toplevel)))
+         (existing (get-file-buffer file))
+         (buf (or existing (find-file-noselect file))))
     (if (not peek)
-        (progn (pop-to-buffer buf) (fate/todos--goto-item it))
-      (let ((win (display-buffer buf '((display-buffer-reuse-window
-                                         display-buffer-pop-up-window
-                                         display-buffer-use-some-window)
-                                        (inhibit-same-window . t)
-                                        (window-min-height . 8)))))
+        (progn
+          (when (eq buf fate-todos--peek-buffer) (setq fate-todos--peek-buffer nil)) ; keep it
+          (pop-to-buffer buf) (fate/todos--goto-item it))
+      (let ((old fate-todos--peek-buffer)
+            (win (if (and (window-live-p fate-todos--peek-window)
+                          (not (eq fate-todos--peek-window (selected-window)))
+                          (eq (window-frame fate-todos--peek-window) (selected-frame)))
+                     fate-todos--peek-window
+                   (display-buffer buf '((display-buffer-reuse-window
+                                          display-buffer-use-some-window
+                                          display-buffer-pop-up-window)
+                                         (inhibit-same-window . t)
+                                         (window-min-height . 8))))))
         (unless win
-          (setq win (split-window-below)) (set-window-buffer win buf))
+          (setq win (split-window-below)))
+        (set-window-buffer win buf)
+        (setq fate-todos--peek-window win
+              fate-todos--peek-buffer (and (or (not existing) (eq existing old)) buf))
+        (when (and (buffer-live-p old) (not (eq old buf))
+                   (not (buffer-modified-p old)) (not (get-buffer-window old t)))
+          (kill-buffer old))
         (with-selected-window win
           (fate/todos--goto-item it)
           (recenter)

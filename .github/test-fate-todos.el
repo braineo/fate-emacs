@@ -162,6 +162,33 @@ unstaged, untracked and in a non-ASCII path, but not in a renamed file."
         (should (equal (nth 4 (car (gethash "TODO" (fate/todos--state-items st))))
                        "one, edited"))))))
 
+(ert-deftest ftd-test-peek ()
+  "Peeks reuse one window and keep only the last peek-only buffer; a
+buffer already open, or visited with RET, is never killed."
+  (ftd-test--with-repo '(("a.el" . ";; TODO: a\n") ("b.el" . ";; TODO: b\n")
+                         ("c.el" . ";; TODO: c\n") ("d.el" . ";; TODO: d\n"))
+    (let ((open-c (find-file-noselect (expand-file-name "c.el")))
+          (it (lambda (f) (list f 1 "TODO" ":" f nil (concat ";; TODO: " f)))))
+      (save-window-excursion
+        (delete-other-windows)
+        (switch-to-buffer (get-buffer-create "status"))
+        (setq default-directory root)
+        (dolist (f '("a.el" "b.el" "c.el" "d.el"))
+          (fate/todos--show-item (funcall it f) t)
+          (should (= (count-windows) 2))
+          (should (eq (current-buffer) (get-buffer "status"))))
+        (should-not (get-file-buffer (expand-file-name "a.el")))
+        (should-not (get-file-buffer (expand-file-name "b.el")))
+        (should (buffer-live-p open-c))
+        (should (get-file-buffer (expand-file-name "d.el")))
+        ;; RET on the peeked file keeps it.
+        (fate/todos--show-item (funcall it "d.el") nil)
+        (select-window (get-buffer-window "status"))
+        (fate/todos--show-item (funcall it "a.el") t)
+        (should (get-file-buffer (expand-file-name "d.el"))))
+      (dolist (f '("a.el" "c.el" "d.el"))
+        (when-let* ((b (get-file-buffer (expand-file-name f)))) (kill-buffer b))))))
+
 (ert-deftest ftd-test-status-section ()
   "The status buffer shows magit-todos' layout, with a section per keyword."
   (ftd-test--with-repo
