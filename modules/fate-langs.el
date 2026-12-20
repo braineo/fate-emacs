@@ -48,7 +48,8 @@
   ;; rust-mode, lua-mode etc. are intentionally kept.
   (treesit-enabled-modes '(c-ts-mode c++-ts-mode c-or-c++-ts-mode cmake-ts-mode
                            toml-ts-mode css-ts-mode js-ts-mode json-ts-mode
-                           python-ts-mode bash-ts-mode yaml-ts-mode)))
+                           python-ts-mode bash-ts-mode yaml-ts-mode
+                           dockerfile-ts-mode)))
 
 (use-package compile
   :ensure nil

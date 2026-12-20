@@ -169,7 +169,6 @@
 ;; Highlight nested parentheses
 (use-package highlight-parentheses
   :custom
-  (highlight-parentheses-highlight-adjacent t "like show-paren-mode")
   (highlight-parentheses-delay 0.2 "delay of parentheses highlight")
   (highlight-parentheses-colors '("IndianRed3"
                                   "goldenrod3"
@@ -181,11 +180,6 @@
   (highlight-parentheses-highlight ((nil (:weight ultra-bold))))
   :hook
   (prog-mode . highlight-parentheses-mode))
-
-;; Color delimiters
-(use-package rainbow-delimiters
-  :hook
-  (prog-mode . rainbow-delimiters-mode))
 
 ;; Highlight number variables
 (use-package highlight-numbers

@@ -26,8 +26,10 @@
 
 
 
-(use-package dockerfile-mode
-  :mode "Dockerfile[a-zA-Z.-]*\\'")
+;; Built-in covers Dockerfile, Dockerfile.*, Containerfile, *.dockerfile
+(use-package dockerfile-ts-mode
+  :ensure nil
+  :mode ("Dockerfile-[^/]*\\'" . dockerfile-ts-mode-maybe))
 
 
 (use-package docker
