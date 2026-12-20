@@ -25,9 +25,13 @@
   (("C-x g" . magit-status)
    ("s-m" . magit-file-dispatch)))
 
-(use-package magit-todos
-  :disabled
-  :hook (magit-mode . magit-todos-mode))
+;; TODOs in the status buffer, and those added on the branch, see
+;; user-lisp/fate-todos.el.  In place of magit-todos, whose sections
+;; take seconds to insert in a large repository, freezing Emacs.
+(use-package fate-todos
+  :ensure nil
+  :after magit
+  :config (fate-todos-mode 1))
 
 (use-package forge
   :after magit
