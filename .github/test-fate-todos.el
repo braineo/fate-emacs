@@ -186,4 +186,61 @@ unstaged, untracked and in a non-ASCII path, but not in a renamed file."
         (fate-todos-mode -1)
         (when-let ((b (magit-get-mode-buffer 'magit-status-mode))) (kill-buffer b))))))
 
+(ert-deftest ftd-test-consult-candidates ()
+  "Candidates are the descriptions, grouped like the section; the margin
+shows new, author, age and FILE:LINE once blamed; embark exports grep."
+  (skip-unless (require 'consult nil t))
+  (ftd-test--with-repo '(("a.el" . ";; TODO: one\n;; FIXME: two\n;; TODO: one\n"))
+    (ftd-test--git "checkout" "-q" "-b" "topic")
+    (ftd-test--write '(("b.el" . ";; TODO: new\n")))
+    (let* ((st (ftd-test--scan root))
+           (keys (fate/todos--narrow-keys (fate/todos--groups st)))
+           (cands (fate/todos--consult-candidates st keys root))
+           (blames (make-hash-table :test #'equal))
+           (annotate (fate/todos--annotate root blames)))
+      (should (equal keys '((?t . "TODO") (?f . "FIXME"))))
+      ;; Equal texts stay distinct candidates (invisible index suffix).
+      (should (equal (mapcar #'consult--tofu-strip cands)
+                     '("a.el:1  TODO: one" "a.el:3  TODO: one" "b.el:1  TODO: new" "a.el:2  FIXME: two")))
+      (should (= (length (delete-dups (copy-sequence cands))) 4))
+      (should (equal (mapcar (lambda (c) (get-text-property 0 'consult--type c)) cands)
+                     '(?t ?t ?t ?f)))
+      (should (equal (mapcar (lambda (c) (and (get-text-property 0 'fate-todos-new c) t)) cands)
+                     '(nil nil t nil)))
+      ;; First call queues a blame; once done the margin has author and place.
+      (funcall annotate (car cands))
+      (funcall annotate (nth 2 cands))
+      (let ((deadline (+ (float-time) 10)))
+        (while (and (or (> fate-todos--blame-running 0) fate-todos--blame-queue)
+                    (< (float-time) deadline))
+          (accept-process-output nil 0.05)))
+      (should (equal (car (gethash '("a.el" . 1) blames)) "t"))
+      ;; Fixed width, so the margins of all rows line up.
+      (let ((a1 (substring-no-properties (funcall annotate (car cands))))
+            (a3 (substring-no-properties (funcall annotate (nth 2 cands)))))
+        (should (string-match-p "\\`.    t +[^ ]" a1))
+        (should (string-match-p "\\`.new untracked +\\'" a3))
+        (should (= (string-width a1) (string-width a3))))
+      ;; A path too long for the column shows "…" for its start, but
+      ;; keeps the text, so orderless still matches the whole path.
+      (let ((cell (fate/todos--path-cell '("lisp/calendar/x.el" 12) 12)))
+        (should (equal (substring-no-properties cell) "lisp/calendar/x.el:12"))
+        (should (equal (get-text-property 0 'display cell) "…"))
+        (should (equal (substring-no-properties cell (next-single-property-change 0 'display cell))
+                       "dar/x.el:12")))
+      (let ((buf (save-window-excursion (fate/todos--embark-export (list (nth 3 cands) (nth 2 cands))))))
+        (unwind-protect
+            (with-current-buffer buf
+              (should (derived-mode-p 'grep-mode))
+              (should (equal default-directory root))
+              (should (string-match-p "^a.el:2:;; FIXME: two\nb.el:1:;; TODO: new\n"
+                                      (buffer-string))))
+          (kill-buffer buf))))))
+
+(ert-deftest ftd-test-narrow-keys ()
+  "A free letter per keyword, never \"+\"; none left means not narrowable."
+  (skip-unless ftd-test--usable)
+  (should (equal (fate/todos--narrow-keys '(("TODO" 9) ("FAIL" 1) ("FIXME" 5) ("XXX" 2) ("X" 1)))
+                 '((?t . "TODO") (?f . "FIXME") (?x . "XXX") (?a . "FAIL")))))
+
 ;;; test-fate-todos.el ends here

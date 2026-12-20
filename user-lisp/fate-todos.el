@@ -23,6 +23,9 @@
 ;; - The full list (`fate/todos-list') is a grep-mode buffer grouped
 ;;   like the section, TODOs new on the branch marked "+", TAB folds a
 ;;   keyword, g rescans.
+;; - `fate/todos-consult' picks a TODO in the minibuffer from the same
+;;   results, grouped by keyword, with preview; narrow by a keyword's
+;;   letter or "+" for those new on the branch.
 ;;
 ;; Why magit-todos lags (emacs.git, 2,891 TODOs: ~2.2 s blocked per
 ;; refresh, ~49 s at 13k): its sentinel makes a magit section of every
@@ -133,6 +136,7 @@ Override per repo with \"B\" on a TODOs section."
   base-ref         ; per-repo override of `fate-todos-branch-ref'
   base-name        ; base ref name used by the applied scan, for headings
   main-branch      ; cached `magit-main-branch'
+  consult          ; (GROUPS KEYS CANDIDATES BLAMES) of `fate/todos-consult'
   buffers)         ; status buffers to update
 
 (defvar fate-todos--states (make-hash-table :test #'equal))
@@ -534,11 +538,13 @@ expanded one."
                            'font-lock-face 'magit-section-heading)
                (format " (%d)" (length branch)))
        (length branch) (lambda () (fate/todos--branch-groups st))))
-    (fate/todos--insert-todos
+    ;; No section in a repo without TODOs (like magit-todos).
+    (when (or (> count 0) (not (fate/todos--state-scanned st)))
+     (fate/todos--insert-todos
      'fate-todos
      (concat (propertize "TODOs" 'font-lock-face 'magit-section-heading)
              (if (fate/todos--state-scanned st) (format " (%d)" count) " (scanning…)"))
-     count (lambda () (fate/todos--groups st)))))
+     count (lambda () (fate/todos--groups st))))))
 
 (defun fate/todos-insert ()
   "Magit status section inserter.  Never waits for the scan."
@@ -554,7 +560,9 @@ expanded one."
     (let* ((inhibit-read-only t)
            (kids (oref magit-root-section children))
            (ours (cl-remove-if-not (lambda (s) (memq (oref s type) '(fate-todos fate-todos-branch))) kids)))
-      (when ours
+      (if (not ours)
+          ;; No section to swap (the repo had no TODOs): let magit place it.
+          (when (> (fate/todos--state-count st) 0) (magit-refresh-buffer))
         (save-excursion
           (let* ((beg (oref (car ours) start))
                  (end (oref (car (last ours)) end))
@@ -782,6 +790,249 @@ With KEYWORD (or `branch') and FILE, put point on that group/file."
   (let ((root fate-todos--list-root))
     (fate/todos--request-scan root (fate/todos--state root))
     (message "Rescanning TODOs…")))
+
+;;;; Consult: the same results in the minibuffer
+
+(declare-function consult--read "consult")
+(declare-function consult--temporary-files "consult")
+(declare-function consult--jump-state "consult")
+(declare-function consult--lookup-member "consult")
+(declare-function consult--tofu-encode "consult")
+(declare-function vertico--exhibit "vertico")
+(declare-function marginalia--time "marginalia")
+(defvar consult--narrow)
+
+(defun fate/todos--narrow-keys (groups)
+  "Alist (CHAR . KEYWORD): a free letter of each keyword of GROUPS, the
+most frequent keywords first (FIXME gets f before a rare FAIL)."
+  (let ((used (list ?+)) keys)
+    (dolist (kw (mapcar #'car (sort (copy-sequence groups) (lambda (a b) (> (nth 1 a) (nth 1 b))))))
+      (when-let* ((c (cl-find-if (lambda (c) (and (<= ?a c ?z) (not (memq c used))))
+                                (downcase kw))))
+        (push c used)
+        (push (cons c kw) keys)))
+    (nreverse keys)))
+
+;; Candidates are "PATH:LINE  KEYWORD: description", the path column
+;; padded to one width so the TODOs line up (orderless matches both).
+;; The margin shows, from `git blame', who and when -- run in the
+;; background for the candidates on screen only, then redrawn.  Match the
+;; margin with orderless' "&" prefix, e.g. "&Monnier".
+
+(defconst fate-todos--path-width-max 60
+  "Widest path column.  It fits 95% of the paths; the others show \"…\"
+for their start (still matched: the text is only hidden).")
+
+(defun fate/todos--path-cell (it width)
+  "PATH:LINE of IT, WIDTH columns: directory dimmed, as consult-grep colours."
+  (let* ((line (number-to-string (nth 1 it)))
+         (path (car it))
+         (room (- width (length line) 1))
+         (cut (max 0 (- (length path) room -1)))
+         (dir (or (file-name-directory path) ""))
+         (cell (concat (propertize dir 'face 'shadow)
+                       (propertize (file-name-nondirectory path) 'face 'consult-file))))
+    (when (> (string-width path) room)
+      (put-text-property 0 cut 'display "…" cell))
+    (concat cell
+            (propertize ":" 'face 'shadow)
+            (propertize line 'face 'consult-line-number)
+            (make-string (max 0 (- width (min room (string-width path)) 1 (length line))) ?\s))))
+
+(defun fate/todos--consult-candidates (st keys root)
+  (let ((new (let ((h (make-hash-table :test #'equal)))
+               (dolist (it (fate/todos--state-branch st)) (puthash (cons (car it) (nth 1 it)) t h))
+               h))
+        (i -1)
+        (width (let ((ws (sort (cl-loop for (_kw _n files) in (fate/todos--groups st)
+                                        nconc (cl-loop for f in files nconc
+                                                       (cl-loop for it in (cdr f)
+                                                                collect (+ (string-width (car f)) 1
+                                                                           (length (number-to-string (nth 1 it)))))))
+                               #'<)))
+                 (min fate-todos--path-width-max
+                      (or (nth (floor (* 0.95 (1- (length ws)))) ws) 0)))))
+    (cl-loop for (kw _n files) in (fate/todos--groups st)
+             for type = (car (rassoc kw keys))
+             nconc
+             (cl-loop for f in files nconc
+                      (cl-loop for it in (cdr f)
+                               collect
+                               (propertize
+                                ;; Invisible index suffix: equal descriptions stay distinct.
+                                (concat (fate/todos--path-cell it width) "  "
+                                        (fate/todos--format-item it)
+                                        (consult--tofu-encode (cl-incf i)))
+                                'fate-todos-item it 'fate-todos-root root
+                                'fate-todos-new (gethash (cons (car it) (nth 1 it)) new)
+                                'consult--type type))))))
+
+;;;;; Blame, for the margin
+
+(defvar fate-todos--blame-queue nil "Pending (ROOT ITEM . CACHE), newest first.")
+(defvar fate-todos--blame-running 0)
+(defvar fate-todos--blame-redraw nil)
+(defconst fate-todos--blame-max-running 4)
+(defconst fate-todos--blame-max-queued 30
+  "Older requests are dropped: orderless' \"&\" annotates every candidate,
+but only those on screen are worth a blame (seconds in a large file).")
+
+(defun fate/todos--blame-request (root it cache)
+  (puthash (cons (car it) (nth 1 it)) 'pending cache)
+  (push (cons root (cons it cache)) fate-todos--blame-queue)
+  (let ((tail (nthcdr (1- fate-todos--blame-max-queued) fate-todos--blame-queue)))
+    (when tail
+      (dolist (r (cdr tail)) (remhash (cons (car (cadr r)) (nth 1 (cadr r))) (cddr r)))
+      (setcdr tail nil)))
+  (fate/todos--blame-next))
+
+(defun fate/todos--blame-next ()
+  (while (and fate-todos--blame-queue
+              (< fate-todos--blame-running fate-todos--blame-max-running))
+    (pcase-let* ((`(,root ,it . ,cache) (pop fate-todos--blame-queue))
+                 (key (cons (car it) (nth 1 it)))
+                 (buf (generate-new-buffer " *fate-todos-blame*"))
+                 (default-directory root))
+      (cl-incf fate-todos--blame-running)
+      (make-process
+       :name "fate-todos-blame" :buffer buf :noquery t :connection-type 'pipe
+       :coding 'utf-8-unix
+       :command (list "git" "--no-pager" "blame" "--porcelain"
+                      "-L" (format "%d,%d" (nth 1 it) (nth 1 it)) "--" (car it))
+       :sentinel
+       (lambda (p _)
+         (unless (process-live-p p)
+           (cl-decf fate-todos--blame-running)
+           (puthash key
+                    (with-current-buffer buf
+                      (goto-char (point-min))
+                      (if (and (zerop (process-exit-status p))
+                               (re-search-forward "^author \\(.*\\)$" nil t))
+                          (let ((author (match-string 1)))
+                            (cons (if (string-prefix-p "Not Committed" author) "uncommitted" author)
+                                  (and (re-search-forward "^author-time \\([0-9]+\\)$" nil t)
+                                       (string-to-number (match-string 1)))))
+                        (cons "untracked" nil)))
+                    cache)
+           (kill-buffer buf)
+           (fate/todos--blame-next)
+           (unless fate-todos--blame-redraw
+             (setq fate-todos--blame-redraw
+                   (run-with-timer 0.05 nil #'fate/todos--blame-redraw)))))))))
+
+(defun fate/todos--blame-redraw ()
+  "Redraw the open minibuffer so the new blames show (vertico only)."
+  (setq fate-todos--blame-redraw nil)
+  (when-let* ((win (active-minibuffer-window)))
+    (when (and (fboundp 'vertico--exhibit) (bound-and-true-p vertico-mode))
+      (with-selected-window win (vertico--exhibit)))))
+
+(defun fate/todos--age (time)
+  (if (fboundp 'marginalia--time) (marginalia--time time)
+    (format-time-string "%Y-%m-%d" time)))
+
+(defun fate/todos--annotate (root cache)
+  "Margin: [new] AUTHOR AGE, fixed width so it lines up, right-aligned."
+  (lambda (cand)
+    (when-let* ((it (get-text-property 0 'fate-todos-item cand)))
+      (let* ((key (cons (car it) (nth 1 it)))
+             (b (or (gethash key cache)
+                    (progn (fate/todos--blame-request root it cache) 'pending)))
+             (s (concat
+                 (if (get-text-property 0 'fate-todos-new cand)
+                     (propertize "new " 'face 'magit-diffstat-added) "    ")
+                 (propertize (truncate-string-to-width (if (consp b) (car b) "…") 16 nil ?\s "…")
+                             'face (if (facep 'marginalia-documentation) 'marginalia-documentation 'shadow))
+                 " "
+                 (propertize (truncate-string-to-width
+                              (if (and (consp b) (cdr b)) (fate/todos--age (cdr b)) "") 12 nil ?\s "…")
+                             'face (if (facep 'marginalia-date) 'marginalia-date 'shadow)))))
+        (concat (propertize " " 'display `(space :align-to (- right ,(1+ (string-width s)))))
+                s)))))
+
+(defun fate/todos--consult-state (root)
+  "Preview in temporary buffers, visit on return, at the item's keyword."
+  (let ((open (consult--temporary-files))
+        (jump (consult--jump-state)))
+    (lambda (action cand)
+      (unless cand (funcall open))
+      (when (eq action 'exit) (setq fate-todos--blame-queue nil))
+      (funcall jump action
+               (when-let* ((it (and cand (get-text-property 0 'fate-todos-item cand)))
+                           (buf (funcall (if (eq action 'return) #'find-file-noselect open)
+                                         (expand-file-name (car it) root))))
+                 (with-current-buffer buf
+                   (save-excursion (fate/todos--goto-item it) (point-marker))))))))
+
+(defun fate/todos--embark-export (cands)
+  "Export CANDS (embark) to a grep-mode buffer."
+  (let* ((root (get-text-property 0 'fate-todos-root (car cands)))
+         (buf (generate-new-buffer "*TODOs export*")))
+    (with-current-buffer buf
+      (setq default-directory root)
+      (insert (format "-*- TODOs in %s (%d) -*-\n" root (length cands)))
+      (dolist (c cands)
+        (let ((it (get-text-property 0 'fate-todos-item c)))
+          (insert (car it) ":" (number-to-string (nth 1 it)) ":" (nth 6 it) "\n")))
+      (grep-mode)
+      (goto-char (point-min)))
+    (pop-to-buffer buf)))
+
+(defvar embark-exporters-alist)
+(with-eval-after-load 'embark
+  (add-to-list 'embark-exporters-alist '(fate-todo . fate/todos--embark-export)))
+(defvar marginalia-annotators)
+(with-eval-after-load 'marginalia
+  ;; Our own annotation; M-A (`marginalia-cycle') can hide it.
+  (add-to-list 'marginalia-annotators '(fate-todo builtin none)))
+
+;;;###autoload
+(defun fate/todos-consult ()
+  "Jump to a TODO of this repo with consult, grouped by keyword.
+Narrow with a keyword's letter, or \"+\" for TODOs added on the branch.
+The margin shows who and when; \"&text\" matches it with orderless.
+Uses the last scan (kept current by magit refreshes) and rescans in the
+background; only a repo never scanned is waited for."
+  (interactive)
+  (require 'consult)
+  (let* ((root (or (magit-toplevel) (user-error "Not in a git repo")))
+         (st (fate/todos--state root))
+         (deadline (+ (float-time) 30)))
+    (fate/todos--request-scan root st)
+    (unless (fate/todos--state-scanned st)
+      (message "Scanning TODOs…")
+      (while (and (not (fate/todos--state-scanned st)) (< (float-time) deadline))
+        (accept-process-output nil 0.05)))
+    (let* ((groups (fate/todos--groups st))
+           (cache (fate/todos--state-consult st))
+           ;; Groups are rebuilt whenever the results change: reuse until then.
+           (cache (if (eq (car cache) groups) cache
+                    (let ((keys (fate/todos--narrow-keys groups)))
+                      (setf (fate/todos--state-consult st)
+                            (list groups keys (fate/todos--consult-candidates st keys root)
+                                  (make-hash-table :test #'equal))))))
+           (keys (nth 1 cache))
+           (cands (or (nth 2 cache)
+                      (user-error "No TODOs in %s" (abbreviate-file-name root)))))
+      (consult--read
+       cands
+       :prompt "TODO: "
+       :category 'fate-todo
+       :require-match t
+       :sort nil
+       :lookup #'consult--lookup-member
+       :annotate (fate/todos--annotate root (nth 3 cache))
+       :group (lambda (cand transform)
+                (if transform cand (nth 2 (get-text-property 0 'fate-todos-item cand))))
+       :narrow (list :predicate
+                     (lambda (cand)
+                       (if (eq consult--narrow ?+)
+                           (get-text-property 0 'fate-todos-new cand)
+                         (eq (get-text-property 0 'consult--type cand) consult--narrow)))
+                     :keys (if (fate/todos--state-branch st)
+                               (cons (cons ?+ "Added on branch") keys)
+                             keys))
+       :state (fate/todos--consult-state root)))))
 
 ;;;; Mode
 
