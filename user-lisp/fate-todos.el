@@ -132,6 +132,7 @@ Override per repo with \"B\" on a TODOs section."
   (branch-mode 'default) ; per-repo override of `fate-todos-branch-list'
   base-ref         ; per-repo override of `fate-todos-branch-ref'
   base-name        ; base ref name used by the applied scan, for headings
+  main-branch      ; cached `magit-main-branch'
   buffers)         ; status buffers to update
 
 (defvar fate-todos--states (make-hash-table :test #'equal))
@@ -230,29 +231,32 @@ Override per repo with \"B\" on a TODOs section."
     files))
 
 (defun fate/todos--branch-base (st)
-  "Return (NAME . MERGE-BASE) for branch TODOs, or nil when not shown."
+  "Return the base ref for branch TODOs, or nil when not shown.
+Runs in every refresh, so no git call but the (refresh-cached) current
+branch: the merge-base is left to `git diff --merge-base'."
   (let ((mode (if (eq (fate/todos--state-branch-mode st) 'default)
                   fate-todos-branch-list
                 (fate/todos--state-branch-mode st)))
         (ref (or (fate/todos--state-base-ref st) fate-todos-branch-ref
-                 (magit-main-branch))))
+                 ;; shortcut: cached until the diff against it fails, so a
+                 ;; main branch created later is not picked up before then.
+                 (with-memoization (fate/todos--state-main-branch st)
+                   (magit-main-branch)))))
     (when (and mode ref
                (or (eq mode t) (not (equal ref (magit-get-current-branch)))))
-      (when-let ((base (ignore-errors (magit-git-string "merge-base" ref "HEAD"))))
-        (cons ref base)))))
+      ref)))
 
 (defun fate/todos--start-scan (root st)
   (let* ((default-directory root)
          (kws (fate/todos--keywords))
          (re (fate/todos--elisp-re kws))
-         (base-pair (fate/todos--branch-base st))
-         (base (cdr base-pair)))
+         (base (fate/todos--branch-base st)))
     (setf (fate/todos--state-pending st) (cons (make-hash-table :test #'equal) 0)
           (fate/todos--state-leftover st) nil
           (fate/todos--state-pending-sum st) 0
           (fate/todos--state-added st) nil
           (fate/todos--state-untracked st) nil
-          (fate/todos--state-base-name st) (car base-pair)
+          (fate/todos--state-base-name st) base
           (fate/todos--state-stale st) nil)
     (when base
       (let ((buf (generate-new-buffer " *fate-todos-diff*")))
@@ -262,13 +266,18 @@ Override per repo with \"B\" on a TODOs section."
                :coding 'utf-8-unix
                :command (list "git" "-c" "core.quotePath=false" "--no-pager" "diff"
                               "--no-ext-diff" "--no-color" "--find-renames"
-                              "--src-prefix=a/" "--dst-prefix=b/" "-U0" base)
+                              "--src-prefix=a/" "--dst-prefix=b/" "-U0"
+                              "--merge-base" base)
                :sentinel (lambda (p _)
                            (unless (process-live-p p)
                              (when (buffer-live-p buf)
-                               (setf (fate/todos--state-added st)
-                                     (fate/todos--parse-diff
-                                      (with-current-buffer buf (buffer-string))))
+                               (if (zerop (process-exit-status p))
+                                   (setf (fate/todos--state-added st)
+                                         (fate/todos--parse-diff
+                                          (with-current-buffer buf (buffer-string))))
+                                 ;; No such ref or no merge-base: no branch section.
+                                 (setf (fate/todos--state-base-name st) nil
+                                       (fate/todos--state-main-branch st) nil))
                                (kill-buffer buf))
                              (setf (fate/todos--state-diff-proc st) nil)
                              (fate/todos--maybe-finish root st)))))
@@ -361,7 +370,7 @@ Return ((KEYWORD COUNT (FILE . ITEMS)...)...)."
            (added (fate/todos--state-added st))
            (branch-sum 0)
            branch)
-      (when (fate/todos--state-untracked st)
+      (when (and (fate/todos--state-untracked st) (fate/todos--state-base-name st))
         (unless added (setq added (make-hash-table :test #'equal)))
         (dolist (f (fate/todos--state-untracked st)) (puthash f t added)))
       (when added
@@ -678,6 +687,8 @@ RET/`next-error' visit items, TAB folds a group, g rescans."
   (setq-local outline-regexp "[^:\n]+ ([0-9]+)$")
   (setq-local outline-level (lambda () 1))
   (setq-local line-prefix "  ")     ; new TODOs override it with a green "+ "
+  ;; Redrawn whole on each change: undo would keep a copy of every old list.
+  (buffer-disable-undo)
   (add-hook 'window-buffer-change-functions #'fate/todos--list-shown nil t)
   (outline-minor-mode 1))
 
@@ -780,7 +791,13 @@ With KEYWORD (or `branch') and FILE, put point on that group/file."
   :global t
   (if fate-todos-mode
       (progn
+        ;; Last, below forge's sections whatever the load order, like
+        ;; magit-todos: a redraw then moves nothing below it.  Forge adds
+        ;; its sections when loaded; re-adding moves ours after them.
         (magit-add-section-hook 'magit-status-sections-hook #'fate/todos-insert nil t)
+        (with-eval-after-load 'forge
+          (when fate-todos-mode
+            (magit-add-section-hook 'magit-status-sections-hook #'fate/todos-insert nil t)))
         ;; "j T" / "j l" in the status buffer, like magit-todos.
         (unless (ignore-errors (transient-get-suffix 'magit-status-jump 'fate/todos-jump))
           (transient-append-suffix 'magit-status-jump '(0 -1)

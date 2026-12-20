@@ -128,7 +128,24 @@ unstaged, untracked and in a non-ASCII path, but not in a renamed file."
                      '("keep.el:2" "new.el:1" "staged.el:1" "tést.el:1")))
       (let ((fate-todos-branch-include-untracked nil))
         (should (equal (ftd-test--locations (fate/todos--state-branch (ftd-test--scan root)))
-                       '("keep.el:2" "staged.el:1" "tést.el:1")))))))
+                       '("keep.el:2" "staged.el:1" "tést.el:1"))))
+      ;; The full list marks exactly the branch TODOs.
+      (with-temp-buffer
+        (insert (fate/todos--list-text st))
+        (should (equal (sort (cl-loop for p = (text-property-any (point-min) (point-max) 'fate-todos-new t)
+                                      then (text-property-any (1+ (pos-eol)) (point-max) 'fate-todos-new t)
+                                      while p
+                                      collect (progn (goto-char p)
+                                                     (looking-at "[^:]+:[0-9]+")
+                                                     (match-string-no-properties 0)))
+                             #'string<)
+                       ;; State of the last scan, without untracked files.
+                       '("keep.el:2" "staged.el:1" "tést.el:1"))))
+      ;; A base ref that does not exist: no branch TODOs, untracked included.
+      (setf (fate/todos--state-base-ref st) "no-such-ref")
+      (ftd-test--scan root)
+      (should-not (fate/todos--state-branch st))
+      (should-not (fate/todos--state-base-name st)))))
 
 (ert-deftest ftd-test-unchanged-scan ()
   "A rescan with the same results touches no buffer; a changed one does."
