@@ -1470,20 +1470,20 @@ that the fence names, as Gitlab's ```suggestion:-1+0 does, or nil."
           "\n\n"))
 
 (defun fate/review--indented (prefix fn)
-  "Return what FN inserts, with PREFIX before each of its lines.
-A thread is indented with text, which is marked `fate-review-indent'
-for what is to skip it: point, the highlight and copying.  It is not
-a `line-prefix': a screen line takes that from its first character
-even if that is hidden, so whatever follows a folded thread would be
-indented like the thread instead of like itself."
-  (let ((prefix (propertize prefix 'fate-review-indent t)))
-    (with-temp-buffer
-      (funcall fn)
-      (goto-char (point-min))
-      (while (not (eobp))
-        (insert prefix)
-        (forward-line))
-      (buffer-string))))
+  "Return what FN inserts, each line after PREFIX, on the background of a thread.
+The indentation is text marked `fate-review-indent', for point, the
+highlight and copying to skip.  Not a `line-prefix': a screen line takes
+that from its first character even if that is hidden, so what follows a
+folded thread would be indented like the thread instead of like itself."
+  (with-temp-buffer
+    (funcall fn)
+    (goto-char (point-min))
+    (while (not (eobp))
+      (insert (propertize prefix 'fate-review-indent t))
+      ;; From the rule on to the edge of the window.
+      (fate/review--add-face (- (point) 2) (min (point-max) (1+ (pos-eol))) 'fate-review-thread)
+      (forward-line))
+    (buffer-string)))
 
 (defun fate/review--goto-thread (section)
   "Move point to the thread SECTION, past its indentation."
@@ -1501,15 +1501,13 @@ indented like the thread instead of like itself."
          (line (plist-get thread :line))
          (file (fate/review--item-file thread))
          ;; Below the side it is about, if that leaves enough room.
-         (prefix (concat (make-string (if (and (eq side 'new) file
-                                               (> (or fate-review--width 0) 160))
+         (prefix (concat (make-string (if (and (eq side 'new) file (> (or fate-review--width 0) 160))
                                           (+ 6 (/ fate-review--width 2))
                                         6)
                                       ?\s)
-                         (propertize "┃ " 'font-lock-face
-                                     (cond ((or draft reply) 'warning)
-                                           (resolved 'shadow)
-                                           ('magit-section-heading)))))
+                         (propertize "┃ " 'font-lock-face (cond ((or draft reply) 'warning)
+                                                               (resolved 'shadow)
+                                                               ('magit-section-heading)))))
          (width (max 20 (- (or fate-review--width 80) (length prefix) 1)))
          ;; The lines a suggestion replaces: those the fence names, or
          ;; else on Github all the thread is about, on Gitlab its last.
@@ -1522,28 +1520,29 @@ indented like the thread instead of like itself."
                                                          (nth 2 (plist-get thread :start))
                                                          line)))
                                    to (+ line (or below 0))
-                                   collect (nth 3 (gethash (cons 'new n)
-                                                           (plist-get file :lines))))))
+                                   collect (nth 3 (gethash (cons 'new n) (plist-get file :lines))))))
                   (and (not (memq nil lines)) lines))))
          (start (or (plist-get thread :start-line)
                     (nth (if (eq side 'old) 1 2) (plist-get thread :start))))
-         (end (or line (plist-get thread :orig-line)))
-         (beg (point)))
+         (end (or line (plist-get thread :orig-line))))
     (magit-insert-section (fate-review-thread-section thread (and resolved (not reply)))
       (magit-insert-heading
-        (propertize prefix 'fate-review-indent t)
-        (cond (draft (propertize "✎ Draft" 'font-lock-face 'warning))
-              (resolved (propertize "✓ Resolved" 'font-lock-face 'shadow))
-              ((propertize "● Thread" 'font-lock-face 'magit-section-heading)))
-        (propertize
-         (concat
-          (and comments (format " · %s · %s" (or (caar comments) "(ghost)")
-                                (fate/review--count (length comments) "comment")))
-          (and start end (/= start end) (format " · lines %s–%s" start end))
-          (and (not file) (plist-get thread :path)
-               (format " · %s:%s (outdated)" (plist-get thread :path) (or end ""))))
-         'font-lock-face 'shadow)
-        (and reply (propertize " · ✎ draft reply" 'font-lock-face 'warning)))
+        (fate/review--indented
+         prefix
+         (lambda ()
+           (insert
+            (cond (draft (propertize "✎ Draft" 'font-lock-face 'warning))
+                  (resolved (propertize "✓ Resolved" 'font-lock-face 'shadow))
+                  ((propertize "● Thread" 'font-lock-face 'magit-section-heading)))
+            (propertize
+             (concat (and comments (format " · %s · %s" (or (caar comments) "(ghost)")
+                                           (fate/review--count (length comments) "comment")))
+                     (and start end (/= start end) (format " · lines %s–%s" start end))
+                     (and (not file) (plist-get thread :path)
+                          (format " · %s:%s (outdated)" (plist-get thread :path) (or end ""))))
+             'font-lock-face 'shadow)
+            (if reply (propertize " · ✎ draft reply" 'font-lock-face 'warning) "")
+            "\n"))))
       (insert
        (fate/review--indented
         prefix
@@ -1561,19 +1560,7 @@ indented like the thread instead of like itself."
           (when-let* ((mine (or reply (and draft thread))))
             (fate/review--insert-comment
              "you" (propertize "draft, not sent" 'font-lock-face 'warning)
-             (plist-get mine :body) width repo old))))))
-    ;; The background of the thread, from its rule on to the edge of
-    ;; the window, not under its indentation.
-    (let ((end (point)))
-      (goto-char beg)
-      (while (< (point) end)
-        (let ((eol (min end (1+ (pos-eol)))))
-          (fate/review--add-face
-           (max (pos-bol) (- (next-single-property-change (pos-bol) 'fate-review-indent
-                                                          nil (pos-eol))
-                             2))
-           eol 'fate-review-thread)
-          (goto-char eol))))))
+             (plist-get mine :body) width repo old))))))))
 
 (defun fate/review--insert-file (file items hide)
   "Insert FILE as a section, with those of ITEMS that belong into it.
