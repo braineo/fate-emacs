@@ -575,19 +575,45 @@ empty line codediff sees after a final newline, which git does not."
          (mode (or (and (functionp mode) mode) 'fundamental-mode)))
     (if (fboundp 'major-mode-remap) (major-mode-remap mode) mode)))
 
+(defun fate/review--runs (prop beg end object fn)
+  "Call FN with the start, end and value of each run of PROP from BEG
+to END in OBJECT, a string or nil for the current buffer."
+  (while (< beg end)
+    (let ((next (next-single-property-change beg prop object end)))
+      (funcall fn beg next (get-text-property beg prop object))
+      (setq beg next))))
+
+(defun fate/review--copy-face (beg end &optional object)
+  "Copy the `face' from BEG to END in OBJECT to `font-lock-face'.
+As Forge does: `face' does not last where font-lock is on."
+  (fate/review--runs 'face beg end object
+                     (lambda (b e face)
+                       (when face
+                         (put-text-property b e 'font-lock-face face object)))))
+
 (defun fate/review--add-face (beg end face &optional object)
   "Add FACE below the `font-lock-face' from BEG to END in OBJECT.
 Not as a `face', which would hide the `font-lock-face' of the text."
-  (while (< beg end)
-    (let ((next (next-single-property-change beg 'font-lock-face object end))
-          (was (get-text-property beg 'font-lock-face object)))
-      (put-text-property beg next 'font-lock-face
-                         (append (if (keywordp (car-safe was))
-                                     (list was)
-                                   (ensure-list was))
-                                 (list face))
-                         object)
-      (setq beg next))))
+  (fate/review--runs 'font-lock-face beg end object
+                     (lambda (b e was)
+                       (put-text-property b e 'font-lock-face
+                                          (append (if (keywordp (car-safe was))
+                                                      (list was)
+                                                    (ensure-list was))
+                                                  (list face))
+                                          object))))
+
+(defun fate/review--unrefine (text)
+  "Remove the faces of changed words from TEXT, and return it."
+  (fate/review--runs 'font-lock-face 0 (length text) text
+                     (lambda (b e was)
+                       (when (and (consp was) (not (keywordp (car was))))
+                         (put-text-property
+                          b e 'font-lock-face
+                          (seq-difference was '(fate-review-removed-refine
+                                                fate-review-added-refine))
+                          text))))
+  text)
 
 (defun fate/review--fontify-code (text mode spans inner refine)
   "Return a vector of the lines of TEXT, those in SPANS colored by MODE.
@@ -625,12 +651,7 @@ SPANS are (FROM . TO) zero-based lines, the others are nil.  INNER are
           (forward-line (- to from))
           (ignore-errors (font-lock-ensure beg (point)))
           ;; As text properties of their own, which font-lock leaves be.
-          (let ((pos beg))
-            (while (< pos (point))
-              (let ((next (next-single-property-change pos 'face nil (point))))
-                (when-let* ((face (get-text-property pos 'face)))
-                  (put-text-property pos next 'font-lock-face face))
-                (setq pos next))))))
+          (fate/review--copy-face beg (point))))
       (pcase-dolist (`(,from . ,to) inner)
         (fate/review--add-face (1+ (funcall unit from)) (1+ (funcall unit to))
                                refine))
@@ -677,22 +698,7 @@ See `fate/review--compare' for HUNKS."
                           ;; not what it was, and in one alone each word
                           ;; is new, so no words are marked.
                           (when (or alone (eq face 'fate-review-moved))
-                            (let ((pos 0))
-                              (while (< pos (length piece))
-                                (let ((next (next-single-property-change
-                                             pos 'font-lock-face piece
-                                             (length piece)))
-                                      (was (get-text-property
-                                            pos 'font-lock-face piece)))
-                                  (when (and (consp was)
-                                             (not (keywordp (car was))))
-                                    (put-text-property
-                                     pos next 'font-lock-face
-                                     (seq-difference
-                                      was '(fate-review-removed-refine
-                                            fate-review-added-refine))
-                                     piece))
-                                  (setq pos next)))))
+                            (fate/review--unrefine piece))
                           (when face
                             (fate/review--add-face 0 (length piece) face piece))
                           piece)
@@ -735,6 +741,38 @@ See `fate/review--compare' for HUNKS."
     (nreverse result)))
 
 ;;; API
+
+(defun fate/review--auth (repo)
+  "Return the HTTP header that carries the token for the API of REPO."
+  (let ((host (oref repo apihost)))
+    (if (cl-typep repo 'forge-gitlab-repository)
+        (concat "PRIVATE-TOKEN: "
+                (ghub--token host (ghub--username host 'gitlab) 'forge nil 'gitlab))
+      (concat "Authorization: Bearer "
+              (ghub--token host (ghub--username host) 'forge)))))
+
+(defun fate/review--gitlab-url (repo resource)
+  "Return the address of RESOURCE of the Gitlab REPO, for curl."
+  (let ((host (oref repo apihost)))
+    (format "%s://%s%s" (if (member host ghub-insecure-hosts) "http" "https")
+            host (forge--format-resource repo resource))))
+
+(defun fate/review--github-query (repo pullreq fields then &optional fail)
+  "Ask Github for FIELDS of PULLREQ and call THEN with the answer, an alist.
+Do not wait for it.  If it cannot be had, call FAIL, if any, with the error."
+  (ghub-query
+    `(query
+      (repository
+       [(owner $owner String!) (name $name String!)]
+       (pullRequest [(number $number Int!)] ,@fields)))
+    `((owner . ,(oref repo owner))
+      (name . ,(oref repo name))
+      (number . ,(oref pullreq number)))
+    :auth 'forge :host (oref repo apihost)
+    :errorback (lambda (err &rest _) (when fail (funcall fail err)))
+    ;; The value is the cons (data . ALIST), not an alist with a data key.
+    :callback (lambda (data)
+                (funcall then (let-alist (cdr data) .repository.pullRequest)))))
 
 (defun fate/review--github-line (line prefix)
   (pcase-let ((`(,type ,old ,new) line))
@@ -952,62 +990,45 @@ without :reply-id cannot be replied to either.")
 
 (cl-defmethod fate/review--threads ((repo forge-github-repository)
                                     pullreq then fail)
-  (ghub-query
-    '(query
-      (repository
-       [(owner $owner String!) (name $name String!)]
-       (pullRequest
-        [(number $number Int!)]
-        baseRefOid headRefOid
-        (reviewThreads
-         [(:edges t)]
-         id isResolved path diffSide line originalLine startLine
-         (comments
-          [(:edges t)]
-          databaseId (author login) body createdAt diffHunk))
-        (comments
-         [(:edges t)]
-         id (author login) body createdAt))))
-    `((owner . ,(oref repo owner))
-      (name . ,(oref repo name))
-      (number . ,(oref pullreq number)))
-    :auth 'forge :host (oref repo apihost)
-    :errorback (lambda (err &rest _) (funcall fail err))
-    :callback
-    (lambda (data)
-      ;; The value is the cons (data . ALIST), not an alist with a data key.
-      (let-alist (cdr data)
-        (fate/review--follow pullreq
-                             .repository.pullRequest.baseRefOid
-                             .repository.pullRequest.headRefOid)
-        (funcall
-         then
-         (nconc
-          (mapcar
-           (lambda (comment)
-             (let-alist comment
-               (list :id .id :plain t
-                     :comments (list (list .author.login .createdAt .body)))))
-           .repository.pullRequest.comments)
-          (mapcar
-           (lambda (thread)
-             (let ((comments (alist-get 'comments thread)))
-               (let-alist thread
-                 (list :id .id
-                       :reply-id (alist-get 'databaseId (car comments))
-                       :resolved .isResolved
-                       :path .path
-                       :side (if (equal .diffSide "LEFT") 'old 'new)
-                       :line .line
-                       :orig-line .originalLine
-                       :start-line .startLine
-                       :hunk (alist-get 'diffHunk (car comments))
-                       :comments
-                       (mapcar (lambda (comment)
-                                 (let-alist comment
-                                   (list .author.login .createdAt .body)))
-                               comments)))))
-           .repository.pullRequest.reviewThreads)))))))
+  (fate/review--github-query
+   repo pullreq
+   '(baseRefOid headRefOid
+     (reviewThreads
+      [(:edges t)]
+      id isResolved path diffSide line originalLine startLine
+      (comments
+       [(:edges t)]
+       databaseId (author login) body createdAt diffHunk))
+     (comments
+      [(:edges t)]
+      id (author login) body createdAt))
+   (lambda (data)
+     (let-alist data
+       (fate/review--follow pullreq .baseRefOid .headRefOid)
+       (cl-flet ((comment (comment)
+                   (let-alist comment (list .author.login .createdAt .body))))
+         (funcall
+          then
+          (nconc
+           (mapcar (##list :id (alist-get 'id %) :plain t
+                           :comments (list (comment %)))
+                   .comments)
+           (mapcar
+            (lambda (thread)
+              (let ((first (car (alist-get 'comments thread))))
+                (let-alist thread
+                  (list :id .id
+                        :reply-id (alist-get 'databaseId first)
+                        :resolved .isResolved
+                        :path .path
+                        :side (if (equal .diffSide "LEFT") 'old 'new)
+                        :line .line
+                        :orig-line .originalLine
+                        :start-line .startLine
+                        :hunk (alist-get 'diffHunk first)
+                        :comments (mapcar #'comment .comments)))))
+            .reviewThreads))))))
+   fail))
 
 (cl-defmethod fate/review--threads ((_ forge-gitlab-repository)
                                     pullreq then fail)
@@ -1058,40 +1079,27 @@ wants it changed."
   nil)
 
 (cl-defmethod fate/review--status ((repo forge-github-repository) pullreq then)
-  (ghub-query
-    '(query
-      (repository
-       [(owner $owner String!) (name $name String!)]
-       (pullRequest
-        [(number $number Int!)]
-        (commits [(last 1)]
-                 (nodes (commit (statusCheckRollup state))))
-        (latestOpinionatedReviews [(first 20)]
-                                  (nodes state (author login))))))
-    `((owner . ,(oref repo owner))
-      (name . ,(oref repo name))
-      (number . ,(oref pullreq number)))
-    :auth 'forge :host (oref repo apihost)
-    :errorback #'ignore
-    :callback
-    (lambda (data)
-      (let-alist (cdr data)
-        (let ((by (lambda (state)
-                    (mapcan (lambda (review)
-                              (let-alist review
-                                (and (equal .state state)
-                                     (list (or .author.login "(ghost)")))))
-                            .repository.pullRequest.latestOpinionatedReviews.nodes))))
-          (funcall
-           then
-           (list :ci (pcase (let-alist
-                                (car .repository.pullRequest.commits.nodes)
-                              .commit.statusCheckRollup.state)
-                       ("SUCCESS" 'success)
-                       ((or "FAILURE" "ERROR") 'failed)
-                       ((pred stringp) 'running))
-                 :approved (funcall by "APPROVED")
-                 :changes (funcall by "CHANGES_REQUESTED"))))))))
+  (fate/review--github-query
+   repo pullreq
+   '((commits [(last 1)]
+              (nodes (commit (statusCheckRollup state))))
+     (latestOpinionatedReviews [(first 20)]
+                               (nodes state (author login))))
+   (lambda (data)
+     (let-alist data
+       (cl-flet ((by (state)
+                   (mapcan (##let-alist %
+                             (and (equal .state state)
+                                  (list (or .author.login "(ghost)"))))
+                           .latestOpinionatedReviews.nodes)))
+         (funcall then
+                  (list :ci (pcase (let-alist (car .commits.nodes)
+                                     .commit.statusCheckRollup.state)
+                              ("SUCCESS" 'success)
+                              ((or "FAILURE" "ERROR") 'failed)
+                              ((pred stringp) 'running))
+                        :approved (by "APPROVED")
+                        :changes (by "CHANGES_REQUESTED"))))))))
 
 (cl-defmethod fate/review--status ((_ forge-gitlab-repository) pullreq then)
   (forge--rest pullreq "GET" "/projects/:project/merge_requests/:number" nil
@@ -1163,12 +1171,9 @@ in which %s stands for the file."
         (format "![image](%s?raw=true)" .content.html_url))
     ;; What `gh pr comment --attach' does; there is no documented API.
     ;; Only who may see the repository can see the image.
-    (let* ((host (oref repo apihost))
-           (type (file-name-extension name)))
+    (let ((type (file-name-extension name)))
       (let-alist (fate/review--curl
-                  name data
-                  (concat "Authorization: Bearer "
-                          (ghub--token host (ghub--username host) 'forge))
+                  name data (fate/review--auth repo)
                   (format "https://uploads.%s/user-attachments/assets?%s"
                           (oref repo githost)
                           (url-build-query-string
@@ -1186,19 +1191,11 @@ in which %s stands for the file."
         (format "![image](%s)" .url)))))
 
 (cl-defmethod fate/review--upload ((repo forge-gitlab-repository) name data)
-  (let ((host (oref repo apihost)))
-    (alist-get 'markdown
-               (fate/review--curl
-                name data
-                (concat "PRIVATE-TOKEN: "
-                        (ghub--token host (ghub--username host 'gitlab)
-                                     'forge nil 'gitlab))
-                (format "%s://%s%s"
-                        (if (member host ghub-insecure-hosts) "http" "https")
-                        host
-                        (forge--format-resource repo
-                                                "/projects/:project/uploads"))
-                "-F" "file=@%s"))))
+  (alist-get 'markdown
+             (fate/review--curl
+              name data (fate/review--auth repo)
+              (fate/review--gitlab-url repo "/projects/:project/uploads")
+              "-F" "file=@%s")))
 
 ;;; Local state
 
@@ -1416,29 +1413,19 @@ would tell it who reads the comment, and when."
   (let ((host (url-host (url-generic-parse-url url))))
     (cond ((not (string-prefix-p "https://" url)) nil)
           ((equal host (oref repo githost))
-           (let ((api (oref repo apihost)))
-             (cons url (concat "Authorization: Bearer "
-                               (ghub--token api (ghub--username api)
-                                            'forge)))))
+           (cons url (fate/review--auth repo)))
           ((string-suffix-p ".githubusercontent.com" (or host ""))
            (list url)))))
 
 (cl-defmethod fate/review--image-request ((repo forge-gitlab-repository) url)
   ;; An upload is a path in the project, which only a browser that is
   ;; logged in may fetch, but the API hands it out for the token.
-  (let ((api (oref repo apihost)))
-    (and (string-match "\\`\\(?:https?://\\([^/]+\\)\\)?/\\(?:.*/\\)?uploads/\\([0-9a-f]+\\)/\\([^?#]+\\)" url)
-         (member (match-string 1 url) (list nil (oref repo githost)))
-         (cons (format "%s://%s%s"
-                       (if (member api ghub-insecure-hosts) "http" "https")
-                       api
-                       (forge--format-resource
-                        repo (format "/projects/:project/uploads/%s/%s"
-                                     (match-string 2 url)
-                                     (match-string 3 url))))
-               (concat "PRIVATE-TOKEN: "
-                       (ghub--token api (ghub--username api 'gitlab)
-                                    'forge nil 'gitlab))))))
+  (and (string-match "\\`\\(?:https?://\\([^/]+\\)\\)?/\\(?:.*/\\)?uploads/\\([0-9a-f]+\\)/\\([^?#]+\\)" url)
+       (member (match-string 1 url) (list nil (oref repo githost)))
+       (cons (fate/review--gitlab-url
+              repo (format "/projects/:project/uploads/%s/%s"
+                           (match-string 2 url) (match-string 3 url)))
+             (fate/review--auth repo))))
 
 (defun fate/review--download (url header then)
   "Fetch URL, sending HEADER if non-nil, and call THEN with the bytes.
@@ -1558,16 +1545,8 @@ time for a long description, and else the way Forge does it."
         (erase-buffer)
         (insert body)
         (font-lock-ensure)
-        (let ((text (buffer-string))
-              (pos 0)
-              next)
-          ;; As Forge does: `face' does not last where font-lock is on.
-          (while (< pos (length text))
-            (setq next (next-single-property-change pos 'face text
-                                                    (length text)))
-            (put-text-property pos next 'font-lock-face
-                               (get-text-property pos 'face text) text)
-            (setq pos next))
+        (let ((text (buffer-string)))
+          (fate/review--copy-face 0 (length text) text)
           ;; Its links are buttons, which would take RET from the review.
           (remove-list-of-text-properties
            0 (length text) '(face button category action help-echo) text)
@@ -2423,13 +2402,12 @@ The lines are as they are in the file, not wrapped, cut or padded."
       ((and (not method)
             (not (bound-and-true-p rectangle-mark-mode))
             (text-property-any beg end 'fate-review-indent t))
-       (let ((pos beg) parts)
-         (while (< pos end)
-           (let ((next (next-single-property-change
-                        pos 'fate-review-indent nil end)))
-             (unless (get-text-property pos 'fate-review-indent)
-               (push (buffer-substring-no-properties pos next) parts))
-             (setq pos next)))
+       (let (parts)
+         (fate/review--runs 'fate-review-indent beg end nil
+                            (lambda (b e indent)
+                              (unless indent
+                                (push (buffer-substring-no-properties b e)
+                                      parts))))
          (apply #'concat (nreverse parts))))
       ((funcall (default-value 'region-extract-function) method)))))
 
