@@ -852,7 +852,7 @@ The outline is only read.  Closing the panel's window turns the mode off."
 (defun fate/portfolio--shown (window)
   "Open the panel of the portfolio that WINDOW has just come to show."
   ;; A capture shows the portfolio through an indirect buffer; not there.
-  (unless (buffer-base-buffer)
+  (when buffer-file-name
     (remove-hook 'window-buffer-change-functions #'fate/portfolio--shown t)
     (let ((buffer (current-buffer)))
       ;; Not from inside redisplay, where this hook runs.
