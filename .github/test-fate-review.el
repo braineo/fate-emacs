@@ -483,6 +483,8 @@ a forge: requests end up in `frv-test--requests'."
                                                      frv-test--requests))))))
                            (if callback (funcall callback value) value)))))
                      ((symbol-function 'fate/review--status) #'ignore)
+                     ((symbol-function 'fate/review--sync)
+                      (lambda (pullreq then) (funcall then pullreq)))
                      ((symbol-function 'fate/review--threads)
                       (lambda (_repo _pullreq then _fail)
                         (funcall then (copy-tree threads))))
@@ -502,6 +504,118 @@ a forge: requests end up in `frv-test--requests'."
            (with-current-buffer buffer (set-buffer-modified-p nil))
            (kill-buffer buffer)))
        (delete-directory dir t))))
+
+(ert-deftest frv-test-sync-and-worktree ()
+  "Missing commits are fetched, when opening and following; RET fast-forwards."
+  (skip-unless frv-test--usable)
+  (let* ((root (file-name-as-directory (make-temp-file "frv-sync" t)))
+         (origin (concat root "origin/"))
+         (clone (concat root "clone/"))
+         (wt (concat root "wt/"))
+         (git (lambda (dir &rest args)
+                (let ((default-directory dir))
+                  (apply #'call-process "git" nil nil nil args))))
+         (commit (lambda (dir text)
+                   (write-region text nil (expand-file-name "f.txt" dir))
+                   (funcall git dir "add" ".")
+                   (funcall git dir "commit" "-qm" text)
+                   (let ((default-directory dir)) (magit-rev-parse "HEAD"))))
+         base head got)
+    (unwind-protect
+        (progn
+          (make-directory origin)
+          (funcall git origin "init" "-q" "-b" "main")
+          (setq base (funcall commit origin "one"))
+          (funcall commit origin "two")
+          (funcall git root "clone" "-q" origin clone)
+          (setq head (funcall commit origin "three"))
+          (funcall git clone "branch" "topic" "origin/main")
+          (funcall git clone "worktree" "add" "-q" wt "topic")
+          (let* ((default-directory clone)
+                 (repo (forge-gitlab-repository :id "R" :remote "origin"))
+                 (pullreq (forge-pullreq :id "P" :number 7 :slug "!7"
+                                         :head-ref "topic"
+                                         :base-rev base :head-rev head)))
+            (cl-letf (((symbol-function 'forge-get-repository)
+                       (lambda (&rest _) repo))
+                      ((symbol-function 'forge-get-worktree) (lambda (_) clone)))
+              (should-not (magit-commit-p head))
+              (fate/review--sync pullreq (lambda (p) (setq got p)))
+              (with-timeout (20 (error "No fetch"))
+                (while (not got) (accept-process-output nil 0.1)))
+              (should (eq got pullreq))
+              (should (magit-commit-p head))
+              ;; A push the forge tells of later is fetched and followed.
+              (let ((later (funcall commit origin "four")))
+                (fate/review--follow pullreq base later)
+                (with-timeout (20 (error "No follow"))
+                  (while (not (equal (oref pullreq head-rev) later))
+                    (accept-process-output nil 0.1)))
+                (should (magit-commit-p later))
+                (setq head later)))
+            ;; The branch is not the pull-request's until Forge says so.
+            (cl-letf (((symbol-function 'y-or-n-p) #'ignore))
+              (should-not (fate/review--worktree pullreq)))
+            (funcall git clone "config" "branch.topic.pullRequest" "7")
+            (should (equal (file-truename (fate/review--worktree pullreq))
+                           (file-truename wt)))
+            (should (equal (let ((default-directory wt))
+                             (magit-rev-parse "HEAD"))
+                           head))))
+      (delete-directory root t))))
+
+(ert-deftest frv-test-session-cache-and-news ()
+  "Threads are shown as last fetched at once, and what is new is marked
+until it is looked at."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    ;; The first time, all there is is not news.
+    (should (equal (plist-get fate-review--store :threads) threads))
+    (should (assoc "T1" (plist-get fate-review--store :seen)))
+    (should-not (string-match-p "✦" (buffer-string)))
+    ;; Reopened, the threads are there before the forge answers.
+    (kill-buffer review)
+    (cl-letf (((symbol-function 'fate/review--threads) #'ignore))
+      (setq review (fate/review pullreq))
+      (set-buffer review)
+      (should (string-match-p "● Thread · al · 1 comment" (buffer-string)))
+      (should (string-match-p "↻ 1 open thread" (fate/review--header-line))))
+    ;; Others reply and start a thread; one's own reply is not news.
+    (setq threads
+          (list (list :id "T1" :reply-id 11 :path "f.el" :side 'new
+                      :line 13 :orig-line 13
+                      :comments '(("al" "2026-01-01T00:00:00Z" "why two?")
+                                  ("bo" "2026-01-02T00:00:00Z" "agreed")
+                                  ("me" "2026-01-03T00:00:00Z" "fine")))
+                (list :id "T2" :reply-id 12 :path "f.el" :side 'new
+                      :line 14 :orig-line 14
+                      :comments '(("cy" "2026-01-02T00:00:00Z" "and this")))))
+    (should (string-match-p
+             "#7: 1 new thread, 1 reply"
+             (ert-with-message-capture said
+               (fate/review-refresh)
+               said)))
+    (should (string-match-p "al · 3 comments ✦ 1 new" (buffer-string)))
+    (should (string-match-p "cy · 1 comment ✦ new" (buffer-string)))
+    (should (string-match-p "✦2" (fate/review--header-line)))
+    ;; Looked at, a thread is seen; the other stays news, reopened too.
+    (frv-test--goto "Thread · al")
+    (fate/review--see)
+    (should-not (string-match-p "✦ 1 new" (buffer-string)))
+    (should (string-match-p "✦1" (fate/review--header-line)))
+    (should (equal (nth 1 (assoc "T1" (plist-get fate-review--store :seen))) 3))
+    (kill-buffer review)
+    (setq review (fate/review pullreq))
+    (set-buffer review)
+    (should-not (string-match-p "✦ 1 new" (buffer-string)))
+    (should (string-match-p "cy · 1 comment ✦ new" (buffer-string)))
+    ;; An edit is news too.
+    (frv-test--goto "Thread · cy")
+    (fate/review--see)
+    (setf (caddr (car (plist-get (cadr threads) :comments))) "and that")
+    (setq threads (copy-tree threads))
+    (fate/review-refresh)
+    (should (string-match-p "cy · 1 comment ✦ edited" (buffer-string)))))
 
 (ert-deftest frv-test-session-drafts ()
   "Comments are drafts until submitted, and survive reopening."
@@ -885,13 +999,13 @@ pull-request as it is now, so that is what is shown once they are here."
           ;; Forge last pulled before the second commit was pushed.
           (oset pullreq head-rev base)
           (fate/review-refresh)
-          (should (string-match-p "fetching threads…" (fate/review--header-line)))
+          (should (string-match-p "↻" (fate/review--header-line)))
           (should-not (string-match-p "(setq more 3)" (buffer-string)))
           (funcall answer head)
           (should (equal (oref pullreq head-rev) head))
-          (should-not (string-match-p "fetching threads" (fate/review--header-line)))
+          (should-not (string-match-p "↻" (fate/review--header-line)))
           (should (string-match-p
-                   "(setq more 3) *\n +┃ ● Thread · al · 1 comment\n +┃ al [^\n]*\n +┃ hm"
+                   "(setq more 3) *\n +┃ ● Thread · al · 1 comment ✦ new\n +┃ al [^\n]*\n +┃ hm"
                    (buffer-string)))
           ;; An answer nobody waits for any more is dropped.
           (fate/review-refresh)
@@ -901,13 +1015,17 @@ pull-request as it is now, so that is what is shown once they are here."
               (setq asked late)
               (funcall answer head)
               (setq asked current)))
-          (should (string-match-p "fetching threads…" (fate/review--header-line)))
-          ;; What was never fetched cannot be shown.
-          (should (string-match-p
-                   "#7 is at dddddddd"
-                   (ert-with-message-capture said
-                     (funcall answer (make-string 40 ?d))
-                     said)))
+          (should (string-match-p "↻" (fate/review--header-line)))
+          ;; What a fetch does not bring cannot be shown.
+          (let (fetched)
+            (cl-letf (((symbol-function 'fate/review--git-fetch)
+                       (lambda (_repo then) (setq fetched t) (funcall then))))
+              (should (string-match-p
+                       "#7 is at dddddddd"
+                       (ert-with-message-capture said
+                         (funcall answer (make-string 40 ?d))
+                         said))))
+            (should fetched))
           (should (equal (oref pullreq head-rev) head))
           ;; A failure is reported, and what was there stays.
           (fate/review-refresh)
@@ -917,7 +1035,7 @@ pull-request as it is now, so that is what is shown once they are here."
                      (funcall (plist-get asked :errorback)
                               '(error http 502) nil nil nil)
                      said)))
-          (should-not (string-match-p "fetching threads" (fate/review--header-line)))
+          (should-not (string-match-p "↻" (fate/review--header-line)))
           (should (string-match-p "● Thread · al · 1 comment"
                                   (buffer-string))))))))
 
