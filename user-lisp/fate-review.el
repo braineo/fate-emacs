@@ -2730,19 +2730,37 @@ or to a file heading, whichever comes first, as Magit's p."
 (defun fate/review-next-thread (&optional backward)
   "Move to the next thread that is unresolved or has a draft."
   (interactive)
-  (let (starts)
-    (magit-map-sections
-     (lambda (section)
-       (when-let* ((_(fate-review-thread-section-p section))
-                   (thread (oref section value))
-                   (_(or (not (plist-get thread :resolved))
-                         (plist-get thread :reply-draft))))
-         (push (marker-position (oref section start)) starts))))
-    (goto-char (or (if backward
-                       ;; On a heading point is past its indentation.
-                       (seq-find (##< % (pos-bol)) starts)
-                     (seq-find (##> % (point)) (reverse starts)))
-                   (user-error "No more threads to attend to")))
+  (let* ((attend (##or (not (plist-get % :resolved)) (plist-get % :reply-draft)))
+         ;; A file not yet opened, a viewed one, has no threads inserted.
+         (closed (seq-uniq (seq-keep (##and (funcall attend %)
+                                            (fate/review--item-file %))
+                                     (fate/review--items))))
+         (from (if backward (pos-bol) (point)))
+         section)
+    (while (progn
+             (let (starts)
+               (magit-map-sections
+                (lambda (section)
+                  (when (if (fate-review-thread-section-p section)
+                            (funcall attend (oref section value))
+                          (and (fate-review-file-section-p section)
+                               (oref section washer)
+                               (seq-find (##equal (plist-get % :path)
+                                                  (oref section value))
+                                         closed)))
+                    (push section starts))))
+               (setq section
+                     (or (if backward
+                             ;; On a heading point is past its indentation.
+                             (seq-find (##< (oref % start) from) starts)
+                           (seq-find (##> (oref % start) from) (reverse starts)))
+                         (user-error "No more threads to attend to"))))
+             ;; Open it, and look again: in it, from its heading.
+             (when (fate-review-file-section-p section)
+               (magit-section-show section)
+               (setq from (if backward (oref section end) (oref section start)))
+               t)))
+    (goto-char (oref section start))
     (fate/review--goto-thread (magit-current-section))
     (magit-section-reveal (magit-current-section))))
 
