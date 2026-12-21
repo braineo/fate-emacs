@@ -1507,6 +1507,30 @@ fontified once."
       (should (equal (mapcar (##string-trim-right (funcall text %))
                              (seq-remove #'cadr rows))
                      '("     ⋯" "     ⋯ (defun g ()")))
+      ;; A name that changed too is only a hint, not marked as changed.
+      (let* ((name (propertize "(defun g ()" 'font-lock-face
+                               '(font-lock-keyword-face fate-review-removed-refine)))
+             (band (car (car (fate/review--lay-out
+                              `((,name (5 5 nil "a" "a"))) 60)))))
+        (should (equal (get-text-property 0 'font-lock-face name)
+                       '(font-lock-keyword-face fate-review-removed-refine)))
+        (should-not (seq-some (##memq 'fate-review-removed-refine
+                                      (ensure-list (get-text-property
+                                                    % 'font-lock-face band)))
+                              (number-sequence 0 (1- (length band))))))
+      ;; A name the band before said is not said again: the header line
+      ;; finds it on the rows.
+      (let ((rows (fate/review--lay-out '(("class A" (5 5 nil "a" "a"))
+                                          ("class A" (9 9 nil "b" "b")))
+                                        60)))
+        (should (equal (mapcar (##string-trim-right (funcall text %))
+                               (seq-remove #'cadr rows))
+                       '("     ⋯ class A" "     ⋯")))
+        (with-temp-buffer
+          (insert "heading\n")
+          (dolist (row rows) (insert (car row) "\n"))
+          (should-not (fate/review--hunk-name 1 1))
+          (should (equal (fate/review--hunk-name (1- (point-max)) 1) "class A"))))
       ;; Both sides on one line, the new one at the middle.
       (should (equal (nth 1 (nth 1 rows)) '(2 . 2)))
       (should (string-match-p "\\`     2 b +2 B *\\'" (funcall text (nth 1 rows))))

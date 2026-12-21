@@ -689,7 +689,7 @@ SPANS are (FROM . TO) zero-based lines, the others are nil.  INNER are
 (defun fate/review--lay-out (hunks width)
   "Lay HUNKS out side by side in WIDTH columns, as (TEXT ROW CONT) lines.
 See `fate/review--compare' for HUNKS."
-  (let ((half (/ width 2)) result)
+  (let ((half (/ width 2)) result last)
     (cl-flet ((side (number piece face first end alone)
                 (let ((piece (copy-sequence (or piece ""))))
                   ;; What a moved line is paired with here is not what it
@@ -714,23 +714,31 @@ See `fate/review--compare' for HUNKS."
                                  'display `(space :align-to ,end)
                                  (and face (list 'font-lock-face face)))))))
       (pcase-dolist (`(,name . ,hunk) hunks)
+        ;; Only a hint where the code is, even if that line changed too.
+        (setq name (and name (fate/review--unrefine (copy-sequence name))))
         (pcase-let ((`(,o ,n) (car hunk)))
           ;; A band across, the name where the code begins; not before
           ;; what begins at the beginning.
           (unless (and (memq o '(0 nil)) (memq n '(0 nil)) (not result))
             (let ((text (concat (propertize "     ⋯ " 'font-lock-face 'shadow)
-                                (and name (copy-sequence
-                                           (truncate-string-to-width
-                                            name (- width 8))))
+                                ;; Unless the band before said it: the
+                                ;; header line keeps it in sight.
+                                (and name (not (equal name last))
+                                     (copy-sequence
+                                      (truncate-string-to-width
+                                       name (- width 8))))
                                 (propertize " " 'display
                                             `(space :align-to ,width)))))
               (fate/review--add-face 0 (length text) 'fate-review-hunk text)
-              (push (list text nil nil) result))))
+              (push (list (propertize text 'fate-review-name name) nil nil)
+                    result))))
+        (setq last name)
         (pcase-dolist (`(,o ,n ,changed ,old ,new ,moved) hunk)
           (let ((left (and o (fate/review--pieces old (- half 8))))
                 (right (and n (fate/review--pieces new (- width half 8)))))
             (dotimes (k (max (length left) (length right)))
-              (push (list (concat
+              (push (list (propertize
+                           (concat
                            (side o (nth k left)
                                  (and changed o (if (car moved)
                                                     'fate-review-moved
@@ -743,6 +751,7 @@ See `fate/review--compare' for HUNKS."
                                                    'fate-review-added))
                                   (= k 0) width (not o))
                             'fate-review-right t))
+                           'fate-review-name name)
                           (cons (and o (1+ o)) (and n (1+ n)))
                           (> k 0))
                     result))))))
@@ -1993,6 +2002,14 @@ It stays in sight, above the header line, while the buffer scrolls."
               title (max 8 (- (window-width) (string-width (bar "")) 1))
               nil nil "…"))))))
 
+(defun fate/review--hunk-name (pos start)
+  "Return the name of the hunk of the line at POS, not looking before START."
+  (let ((p (min (1+ pos) (point-max))) name)
+    (while (and (> p start)
+                (not (setq name (get-text-property (1- p) 'fate-review-name))))
+      (setq p (previous-single-property-change p 'fate-review-name nil start)))
+    name))
+
 (defun fate/review--header-line (&optional pos)
   "Return the header line: how the pull-request stands and, at its right,
 what is left to do in it.  Once the heading of the file at the top of
@@ -2013,6 +2030,15 @@ instead of how the pull-request stands."
             (remove-list-of-text-properties
              0 (length heading) '(magit-section keymap) heading)
             heading)
+          ;; And the name of the hunk there, which its band may not say.
+          (and-let* ((name (fate/review--hunk-name pos (oref section start))))
+            (let ((name (copy-sequence name)))
+              ;; A header line knows `face', not `font-lock-face'.
+              (dotimes (i (length name))
+                (put-text-property i (1+ i) 'face
+                                   (get-text-property i 'font-lock-face name)
+                                   name))
+              (concat (propertize "⋯ " 'face 'shadow) name)))
           (propertize
            (format "%d/%d"
                    (1+ (seq-position fate-review--files (oref section value)
