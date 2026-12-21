@@ -30,7 +30,8 @@
 (require 'core-load-paths)
 
 (setopt package-archives '(("gnu"   . "https://elpa.gnu.org/packages/")
-                           ("melpa" . "https://melpa.org/packages/"))
+                           ("melpa" . "https://melpa.org/packages/")
+                           ("etaf"  . "https://etaf.top/packages/"))
         ;; MELPA's date versions (2024…) outrank GNU's 3.x, so pin to GNU.
         package-pinned-packages '((which-key . "gnu"))
         use-package-always-ensure t

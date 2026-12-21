@@ -30,6 +30,11 @@
   :vc (:url "https://codeberg.org/meow_king/typst-ts-mode.git"))
 
 ;; Markdown
+(defun fate/markdown-pair-backticks ()
+  "Let `electric-pair-mode' pair backticks and wrap the region in them."
+  (setq-local electric-pair-pairs (append electric-pair-pairs '((?` . ?`))))
+  (setq-local electric-pair-text-pairs '((?` . ?`))))
+
 (use-package markdown-mode
   :config
   (add-to-list 'markdown-code-lang-modes '("mermaid" . mermaid-mode))
@@ -39,16 +44,18 @@
   (markdown-enable-wiki-links t)
   (markdown-make-gfm-checkboxes-buttons t)
   (markdown-open-command "mdopen")
-
-  :hook (markdown-mode . (lambda()
-                           (setq-local electric-pair-pairs
-                                       (append electric-pair-pairs '((?` . ?`))))
-                           (setq-local electric-pair-text-pairs '((?` . ?`))))))
+  :hook (markdown-mode . fate/markdown-pair-backticks))
 
 (use-package markdown-ts-mode
   :ensure nil
   :mode ("\\.md\\'")
-  :hook (markdown-ts-mode . fate-currency-hover-mode)
+  :init
+  ;; Also catches .markdown/.mkd and `mode: gfm' cookies.  Code that calls
+  ;; `gfm-mode' directly (Forge fontify, lsp-bridge docs) is unaffected.
+  (add-to-list 'major-mode-remap-alist '(markdown-mode . markdown-ts-mode))
+  (add-to-list 'major-mode-remap-alist '(gfm-mode . markdown-ts-mode))
+  :hook ((markdown-ts-mode . fate-currency-hover-mode)
+         (markdown-ts-mode . fate/markdown-pair-backticks))
   :bind (:map markdown-ts-mode-map ("C-c C-l" . apheleia-format-buffer))
   :config
   ;; The inline parser only covers `inline' nodes, which table cells lack,
@@ -60,11 +67,11 @@
                          :embed 'markdown-inline :host 'markdown :local t
                          '((pipe_table_cell) @markdown-inline))))))
 
-(use-package markdown-toc
-  :defer)
-
 (use-package mermaid-mode
   :defer)
+
+(use-package etaf-md
+  :commands (etaf-md-open etaf-md-preview))
 
 (defun fate/enable-jinx ()
   "Enable jinx only for writing modes."
@@ -147,6 +154,9 @@
                               (js . t)
                               (python . t)))
   (org-replace-disputed-keys t))
+
+(use-package etaf-org
+  :commands (etaf-org-open etaf-org-preview))
 
 (use-package ox-pandoc :defer t)
 
@@ -371,7 +381,7 @@ If resuming, it prompts to select an existing file."
           (erase-buffer)
           (insert (string-join (reverse markdown-lines) "\n"))
           (insert "\n")
-          (markdown-mode))
+          (markdown-ts-mode))
         (pop-to-buffer temp-buffer)))))
 
 

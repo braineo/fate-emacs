@@ -62,7 +62,6 @@
   (acm-backend-lsp-match-mode "fuzzy")
   (lsp-bridge-user-langserver-dir (expand-file-name "langserver" fate-directory))
   (lsp-bridge-enable-completion-in-string t)
-  (lsp-bridge-markdown-lsp-server "harper-ls")
   (lsp-bridge-python-lsp-server "ty")
   (lsp-bridge-python-multi-lsp-server "ty_ruff")
   (lsp-bridge-ref-delete-other-windows nil)
