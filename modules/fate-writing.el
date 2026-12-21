@@ -35,6 +35,13 @@
   (setq-local electric-pair-pairs (append electric-pair-pairs '((?` . ?`))))
   (setq-local electric-pair-text-pairs '((?` . ?`))))
 
+(defun fate/markdown-ts-view-from-top ()
+  "Turn on `markdown-ts-view-mode' with point at the top.
+lsp-bridge inserts its doc and leaves point at the end, which scrolls
+its popup past the first lines."
+  (markdown-ts-view-mode)
+  (goto-char (point-min)))
+
 (use-package markdown-mode
   :config
   (add-to-list 'markdown-code-lang-modes '("mermaid" . mermaid-mode))
@@ -49,11 +56,16 @@
 (use-package markdown-ts-mode
   :ensure nil
   :mode ("\\.md\\'")
+  :commands markdown-ts-view-mode
   :init
   ;; Also catches .markdown/.mkd and `mode: gfm' cookies.  Code that calls
-  ;; `gfm-mode' directly (Forge fontify, lsp-bridge docs) is unaffected.
+  ;; `gfm-mode' directly (Forge fontify) is unaffected.
   (add-to-list 'major-mode-remap-alist '(markdown-mode . markdown-ts-mode))
   (add-to-list 'major-mode-remap-alist '(gfm-mode . markdown-ts-mode))
+  ;; lsp-bridge's doc popups call `gfm-view-mode' by name, which the remap
+  ;; doesn't reach; replace it once markdown-mode has defined it.
+  (with-eval-after-load 'markdown-mode
+    (defalias 'gfm-view-mode #'fate/markdown-ts-view-from-top))
   :hook ((markdown-ts-mode . fate-currency-hover-mode)
          (markdown-ts-mode . fate/markdown-pair-backticks))
   :bind (:map markdown-ts-mode-map ("C-c C-l" . apheleia-format-buffer))
