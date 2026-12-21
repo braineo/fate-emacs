@@ -1349,6 +1349,15 @@ pull-request as it is now, so that is what is shown once they are here."
     (set-buffer review)
     (should (oref (fate/review--section 'fate-review-file-section "f.el")
                   hidden))
+    ;; A viewed file's threads are not inserted until it is opened, which
+    ;; moving to one of them does, either way.
+    (dolist (backward '(nil t))
+      (kill-buffer review)
+      (setq review (fate/review pullreq))
+      (set-buffer review)
+      (goto-char (if backward (point-max) (point-min)))
+      (fate/review-next-thread backward)
+      (should (equal (plist-get (fate/review--thread-at-point) :id) "T1")))
     (goto-char (oref (fate/review--section 'fate-review-file-section "f.el")
                      start))
     (fate/review-toggle-viewed)
