@@ -1,6 +1,6 @@
 ![GitHub](https://img.shields.io/github/license/braineo/fate-emacs)
 
-# Fate emacs
+# Fate emacs (edited for a review test)
 
 A personal Emacs configuration for Emacs 31 and later, used daily on Debian and macOS.
 
