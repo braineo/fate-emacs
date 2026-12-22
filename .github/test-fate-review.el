@@ -617,6 +617,28 @@ until it is looked at."
     (fate/review-refresh)
     (should (string-match-p "cy · 1 comment ✦ edited" (buffer-string)))))
 
+(ert-deftest frv-test-session-plain-comment ()
+  "A plain comment is not an open thread, and is gone to only while new."
+  (skip-unless frv-test--usable)
+  (frv-test--with-review
+    (setq threads (append threads
+                          (list (list :id "P1" :plain t
+                                      :comments '(("cy" "2026-01-02T00:00:00Z"
+                                                   "/test"))))))
+    (fate/review-refresh)
+    (should (string-match-p "1 open thread" (fate/review--header-line)))
+    (cl-flet ((stops ()
+                (goto-char (point-min))
+                (let (ids)
+                  (ignore-error user-error
+                    (while t
+                      (fate/review-next-thread)
+                      (push (plist-get (fate/review--thread-at-point) :id) ids)))
+                  (nreverse ids))))
+      (should (equal (stops) '("T1" "P1")))
+      (fate/review--see)
+      (should (equal (stops) '("T1"))))))
+
 (ert-deftest frv-test-session-drafts ()
   "Comments are drafts until submitted, and survive reopening."
   (skip-unless frv-test--usable)

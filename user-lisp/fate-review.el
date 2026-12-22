@@ -1493,6 +1493,10 @@ a file, or a thread that was just resolved or unresolved."
                      fate-review--toggled))
          (if (plist-get (oref section value) :resolved) 'hide 'show))))
 
+(defun fate/review--open-p (thread)
+  "Return non-nil if THREAD is still to be resolved, as no plain comment is."
+  (not (or (plist-get thread :resolved) (plist-get thread :plain))))
+
 (defun fate/review--items ()
   "Return the threads, with their draft replies, and the draft threads."
   (let ((drafts (plist-get fate-review--store :drafts)))
@@ -1893,7 +1897,7 @@ Do not insert its diff yet if HIDE is non-nil."
   (let* ((at (make-hash-table :test #'equal))
          (mine (seq-filter (##eq (fate/review--item-file %) file) items))
          (threads (seq-remove (##plist-get % :draft) mine))
-         (open (seq-count (##not (plist-get % :resolved)) threads))
+         (open (seq-count #'fate/review--open-p threads))
          (drafts (seq-count (##or (plist-get % :draft)
                                   (plist-get % :reply-draft))
                             mine))
@@ -2147,7 +2151,7 @@ instead of how the pull-request stands."
   (let* ((pos (or pos (window-start)))
          (section (fate/review--file-section pos))
          (status fate-review--status)
-         (open (seq-count (##not (plist-get % :resolved)) fate-review--threads))
+         (open (seq-count #'fate/review--open-p fate-review--threads))
          (drafts (length (plist-get fate-review--store :drafts))))
     (fate/review--bar
      (if (and section (> pos (oref section start)))
@@ -2960,9 +2964,10 @@ or to a file heading, whichever comes first, as Magit's p."
   (fate/review-next-change t))
 
 (defun fate/review-next-thread (&optional backward)
-  "Move to the next thread that is unresolved, has a draft or news."
+  "Move to the next thread that is unresolved, has a draft or news.
+A plain comment, which cannot be resolved, is passed over once seen."
   (interactive)
-  (let* ((attend (##or (not (plist-get % :resolved)) (plist-get % :reply-draft)
+  (let* ((attend (##or (fate/review--open-p %) (plist-get % :reply-draft)
                        (and fate-review--news
                             (gethash (plist-get % :id) fate-review--news))))
          ;; A file not yet opened, a viewed one, has no threads inserted.
