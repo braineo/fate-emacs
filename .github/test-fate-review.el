@@ -1621,6 +1621,12 @@ fontified once."
                         (ensure-list (get-text-property 0 'font-lock-face (nth 4 row)))))
       (should (memq 'fate-review-added-refine
                     (ensure-list (get-text-property 1 'font-lock-face (nth 4 row))))))
+    ;; Hunks that are all in the same function are all shown.
+    (should (equal (mapcar #'length
+                           (fate/review--compare
+                            (append '(:headers ((9 . "a") (1 . "a"))) file)
+                            (list old new)))
+                   '(5 4)))
     ;; And what git shows, which can be commented on.
     (puthash '(old . 7) '(?\s 7 7 "g") lines)
     (let* ((hunks (fate/review--compare
