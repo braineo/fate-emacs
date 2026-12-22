@@ -558,7 +558,7 @@ diff, for only those can be commented on."
   "Return the line of TEXT each of NAMES is, as git finds it, or nil.
 That is the last line that begins with it before the line of STARTS in
 the same place, which ascend; lines count from zero."
-  (let ((wanted (delete-dups (remq nil names)))
+  (let ((wanted (seq-uniq (remq nil names))) ; `remq' may return NAMES
         (seen (make-hash-table :test #'equal))
         (pos 0)
         (line 0))
