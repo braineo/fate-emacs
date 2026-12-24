@@ -1835,3 +1835,17 @@ fontified once."
               (should (= tick (buffer-modified-tick))))))
       (when (buffer-live-p review) (kill-buffer review))
       (delete-directory root t))))
+
+(ert-deftest frv-test-one-sided-layout ()
+  "A file only on one side takes the whole width, on that side."
+  (skip-unless frv-test--usable)
+  (pcase-let ((`((,added ,row)) (fate/review--lay-out
+                                '((nil (nil 0 t nil "abc" nil))) 100 'new))
+              (`((,removed ,_)) (fate/review--lay-out
+                                 '((nil (0 nil t "abc" nil nil))) 100 'old)))
+    (should (equal row '(nil . 1)))
+    (should (string-prefix-p "     1 abc" added))
+    (should (get-text-property 0 'fate-review-right added))
+    (should (string-prefix-p "     1 abc" removed))
+    (should-not (text-property-any 0 (length removed) 'fate-review-right t
+                                   removed))))

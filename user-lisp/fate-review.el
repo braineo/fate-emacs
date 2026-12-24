@@ -428,7 +428,9 @@ Codediff compares the file, VS Code's diff ported to Rust."
                   (with-memoization fate-review--compared
                     (make-hash-table :test #'equal)))
        (fate/review--compare file))
-     fate-review--width)))
+     fate-review--width
+     ;; A file only on one side has the whole width for it.
+     (pcase (plist-get file :status) ("A" 'new) ("D" 'old)))))
 
 (defun fate/review--texts (file)
   "Return the old and the new text of FILE, as the forge compares them.
@@ -685,7 +687,11 @@ again, which takes longer than fontifying a file."
     (with-current-buffer (or (get-buffer name)
                              ;; Set up once, even if that fails.
                              (with-current-buffer (get-buffer-create name)
-                               (ignore-errors (delay-mode-hooks (funcall mode)))
+                               ;; Quietly: on no text a mode may say it
+                               ;; cannot guess, as Python its indentation.
+                               (let ((inhibit-message t) (message-log-max nil))
+                                 (ignore-errors
+                                   (delay-mode-hooks (funcall mode))))
                                (current-buffer)))
       (let ((inhibit-read-only t)) (erase-buffer))
       (current-buffer))))
@@ -736,10 +742,12 @@ SPANS are (FROM . TO) zero-based lines, the others are nil.  INNER are
           (forward-line))))
     lines))
 
-(defun fate/review--lay-out (hunks width)
+(defun fate/review--lay-out (hunks width &optional alone)
   "Lay HUNKS out side by side in WIDTH columns, as (TEXT ROW CONT) lines.
-See `fate/review--compare' for HUNKS."
-  (let ((half (/ width 2)) result last)
+See `fate/review--compare' for HUNKS.  ALONE is `old' or `new' if the
+file is only on that side, which then has all of WIDTH."
+  (let ((half (pcase alone ('old width) ('new 0) (_ (/ width 2))))
+        result last)
     (cl-flet ((side (number piece face first end alone)
                 (let ((piece (copy-sequence (or piece ""))))
                   ;; What a moved line is paired with here is not what it
@@ -789,18 +797,20 @@ See `fate/review--compare' for HUNKS."
             (dotimes (k (max (length left) (length right)))
               (push (list (propertize
                            (concat
+                           (unless (eq alone 'new)
                            (side o (nth k left)
                                  (and changed o (if (car moved)
                                                     'fate-review-moved
                                                   'fate-review-removed))
-                                 (= k 0) half (not n))
+                                 (= k 0) half (not n)))
+                           (unless (eq alone 'old)
                            (propertize
                             (side n (nth k right)
                                   (and changed n (if (cdr moved)
                                                      'fate-review-moved
                                                    'fate-review-added))
                                   (= k 0) width (not o))
-                            'fate-review-right t))
+                            'fate-review-right t)))
                            'fate-review-name name)
                           (cons (and o (1+ o)) (and n (1+ n)))
                           (> k 0))
@@ -1830,6 +1840,8 @@ like itself."
          ;; Below the side it is about, if that leaves enough room.
          (prefix (concat
                   (make-string (if (and (eq side 'new) file
+                                        (not (equal (plist-get file :status)
+                                                    "A"))
                                         (> (or fate-review--width 0) 160))
                                    (+ 6 (/ fate-review--width 2))
                                  6)
@@ -2666,8 +2678,9 @@ argument, ask for BASE.  Comments go to a code agent; see
   (save-excursion
     (goto-char pos)
     (and (get-text-property (pos-bol) 'fate-review-row)
-         (if (>= pos (next-single-property-change
-                      (pos-bol) 'fate-review-right nil (pos-eol)))
+         ;; At the end of a line, by what it ends with.
+         (if (get-text-property (if (and (eolp) (not (bolp))) (1- pos) pos)
+                                'fate-review-right)
              'new
            'old))))
 
@@ -3454,8 +3467,10 @@ With none on its branch, check it out here if that is safe (see
                        was))
           (when (y-or-n-p (format "%s has changes; check %s out in a new \
 worktree? " (abbreviate-file-name default-directory) (oref pullreq slug)))
-            (forge-checkout-worktree (fate/review--worktree-directory pullreq)
-                                     pullreq))))
+            ;; Magit shows the new worktree's status, not wanted here.
+            (save-window-excursion
+              (forge-checkout-worktree
+               (fate/review--worktree-directory pullreq) pullreq)))))
       (when-let* ((wt (find)))
         (let ((default-directory (car wt)))
           (cond ((equal (nth 1 wt) head) (car wt))
