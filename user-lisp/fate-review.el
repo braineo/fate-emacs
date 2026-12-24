@@ -6,19 +6,24 @@
 ;; file by file and side by side, compared as VS Code does (by
 ;; codediff), with the review threads below the lines they are about.
 ;; It reviews the pull-request at point, in a list of them as well, and
-;; else asks for one.
+;; else asks for one.  `fate/review-local' reviews one's own changes the
+;; same way, what is not pushed and not committed, for a code agent.
 ;;
 ;;   c, C-c C-c  comment on the line at point or the lines in the region,
 ;;               on the side point is on; on a thread, reply; on a draft,
 ;;               edit it.  Comments are saved as drafts, nothing is sent
 ;;   k           delete the draft at point
-;;   s           submit the review: all drafts, a summary and a verdict
+;;   s           submit the review: all drafts, a summary and a verdict;
+;;               of local changes, hand the drafts to the code agent
+;;   a           hand the thread or draft at point to a code agent, which
+;;               works in the checkout; elsewhere all that is open
 ;;   t           resolve or unresolve the thread at point
 ;;   v           mark the file as viewed, or not; it is unmarked again
 ;;               when a later push changes it
 ;;   RET         visit the line at point in the real file when the
 ;;               pull-request is checked out (so LSP works), else a blob;
-;;               its worktree is fast-forwarded, or one offered
+;;               its worktree is fast-forwarded; else it is checked out
+;;               here if nothing would be lost, or in .worktree/
 ;;   e           ediff the file at point
 ;;   M-w         copy the region; over several lines of a diff that is the
 ;;               code of the side point is on, without the other column
@@ -160,6 +165,22 @@ Also the threads and status as last fetched, :threads, :revs and
 (defvar-local fate-review--pending 'unset
   "Paths of the files whose diffs are still to be shown, when idle.")
 
+(defclass fate-review-local ()
+  ((base-ref :initarg :base-ref :documentation "What the changes are since.")
+   (head-ref :initarg :head-ref :initform nil)
+   (base-rev :initform nil) (head-rev :initform nil)
+   (taken :initform nil :documentation "When the working tree was read.")
+   (number :initarg :number) (slug :initform "local")
+   (title :initarg :title) (author :initform nil) (body :initform nil)
+   (state :initform 'local) (draft-p :initform nil)
+   (review-requests :initform nil) (id :initform nil))
+  "Local changes under review, with the slots of a pull-request it needs.")
+
+(cl-defmethod forge-get-repository ((_ fate-review-local)) nil)
+
+(defun fate/review--local-p ()
+  (cl-typep forge-buffer-topic 'fate-review-local))
+
 (defmacro fate/review--in (buffer &rest body)
   "Run BODY in BUFFER if it is still alive, as a callback must."
   (declare (indent 1))
@@ -195,18 +216,19 @@ name git gives a hunk, and the new line the hunk begins at."
 
 (defun fate/review--parse-diff (text)
   "Parse the patch TEXT into a list of file plists.
-Keys are :path, :old-path, :status, :blob, :binary, :submodule, :added,
-:removed, :patch, :headers and :lines.  :headers maps the new line a hunk
-begins at to the line git names it by, the function it is in, if any,
-the last first.  :lines maps (SIDE . LINE), SIDE being `old' or
-`new', to (TYPE OLD NEW TEXT).  TYPE is ?+, ?- or ?\\s.  OLD and NEW are
-the line counters on reaching that line, so only one of them is the
-line's own number unless it is a context line; Gitlab needs both."
+Keys are :path, :old-path, :status, :old-blob, :blob, :binary,
+:submodule, :added, :removed, :patch, :headers and :lines.  :headers
+maps the new line a hunk begins at to the line git names it by, the
+function it is in, if any, the last first.  :lines maps (SIDE . LINE),
+SIDE being `old' or `new', to (TYPE OLD NEW TEXT).  TYPE is ?+, ?-
+or ?\\s.  OLD and NEW are the line counters on reaching that line, so
+only one of them is the line's own number unless it is a context line;
+Gitlab needs both."
   (mapcar
    (lambda (patch)
      (let ((lines (make-hash-table :test #'equal))
            (added 0) (removed 0) (status "M")
-           path old-path blob binary submodule headers)
+           path old-path old-blob blob binary submodule headers)
        (with-temp-buffer
          (insert "diff --git " patch)
          (goto-char (point-min))
@@ -221,8 +243,8 @@ line's own number unless it is a context line; Gitlab needs both."
                   (setq path (match-string 1)))
                  ((looking-at "new file") (setq status "A"))
                  ((looking-at "deleted file") (setq status "D"))
-                 ((looking-at "index [0-9a-f]+\\.\\.\\([0-9a-f]+\\)")
-                  (setq blob (match-string 1)))
+                 ((looking-at "index \\([0-9a-f]+\\)\\.\\.\\([0-9a-f]+\\)")
+                  (setq old-blob (match-string 1) blob (match-string 2)))
                  ((looking-at "Binary files") (setq binary t))
                  ((looking-at "--- a/\\(.*?\\)\t?$")
                   (setq old-path (match-string 1)))
@@ -245,7 +267,8 @@ line's own number unless it is a context line; Gitlab needs both."
                                       '((old . 1) (new . 1)))
                           " → "))
          (clrhash lines))
-       (list :path path :old-path old-path :status status :blob blob
+       (list :path path :old-path old-path :status status
+             :old-blob old-blob :blob blob
              :binary binary :submodule submodule
              :added added :removed removed
              :patch (concat "diff --git " patch) :lines lines
@@ -395,13 +418,11 @@ Codediff compares the file, VS Code's diff ported to Rust."
   (with-memoization (gethash (plist-get file :path) fate-review--rendered)
     (fate/review--lay-out
      ;; What codediff says, which a resize keeps.  A refresh parses the
-     ;; diff anew, so it is kept by what it depends on.
+     ;; diff anew, so it is kept by what it depends on: the two blobs,
+     ;; which a push or an edit elsewhere in the tree leaves alone.
      (with-memoization
          (gethash (list (plist-get file :path) (plist-get file :old-path)
-                        (and forge-buffer-topic
-                             (oref forge-buffer-topic base-rev))
-                        (and forge-buffer-topic
-                             (oref forge-buffer-topic head-rev))
+                        (plist-get file :old-blob) (plist-get file :blob)
                         fate/review-context fate/review-ignore-whitespace)
                   (with-memoization fate-review--compared
                     (make-hash-table :test #'equal)))
@@ -1426,6 +1447,7 @@ Run after each command."
   "C-c C-c" #'fate/review-comment
   "k"       #'fate/review-delete-draft
   "s"       #'fate/review-submit
+  "a"       #'fate/review-send-to-agent
   "t"       #'fate/review-toggle-resolved
   "v"       #'fate/review-toggle-viewed
   "e"       #'fate/review-ediff
@@ -1795,6 +1817,7 @@ like itself."
 (defun fate/review--insert-thread (thread)
   "Insert THREAD, which may also be a draft of one, as a section at point."
   (let* ((repo (forge-get-repository forge-buffer-topic))
+         (local (fate/review--local-p))
          (draft (plist-get thread :draft))
          (reply (plist-get thread :reply-draft))
          (comments (plist-get thread :comments))
@@ -1888,7 +1911,10 @@ like itself."
              body width repo old))
           (when-let* ((mine (or reply (and draft thread))))
             (fate/review--insert-comment
-             "you" (propertize "draft, not sent" 'font-lock-face 'warning)
+             "you" (propertize (if local
+                                   "draft, for the agent"
+                                 "draft, not sent")
+                               'font-lock-face 'warning)
              (plist-get mine :body) width repo old))))))))
 
 (defun fate/review--insert-file (file items hide)
@@ -2126,9 +2152,12 @@ It stays in sight, above the header line, while the buffer scrolls."
                          author
                          (concat (propertize (or head-ref "a deleted branch")
                                              'face 'magit-branch-remote)
-                                 (propertize " → " 'face 'shadow)
-                                 (propertize (or base-ref "?")
-                                             'face 'magit-branch-remote)))
+                                 ;; Local changes since HEAD are on it.
+                                 (and (not (equal base-ref "HEAD"))
+                                      (concat
+                                       (propertize " → " 'face 'shadow)
+                                       (propertize (or base-ref "?")
+                                                   'face 'magit-branch-remote)))))
                    right)))
         ;; The title is what gives way in a narrow window.
         (bar (truncate-string-to-width
@@ -2178,42 +2207,55 @@ instead of how the pull-request stands."
                                      (##equal (plist-get %1 :path) %2)))
                    (length fate-review--files))
            'face 'shadow))
-       (with-slots (state draft-p) forge-buffer-topic
-         (list (format "%s%s" state (if draft-p ", draft" ""))
-               (pcase (plist-get status :ci)
-                 ('success (propertize "✓ CI" 'face 'success))
-                 ('failed (propertize "✗ CI" 'face 'error))
-                 ('running (propertize "● CI" 'face 'warning)))
-               (and-let* ((names (plist-get status :approved)))
-                 (propertize (concat "✓ " (string-join names ", "))
-                             'face 'success))
-               (and-let* ((names (plist-get status :changes)))
-                 (propertize (concat "✗ " (string-join names ", "))
-                             'face 'error))
-               (and-let* ((names (seq-difference
-                                  fate-review--reviewers
-                                  (append (plist-get status :approved)
-                                          (plist-get status :changes)))))
-                 (concat (propertize "waiting on " 'face 'shadow)
-                         (string-join names ", "))))))
-     (list (concat
-            (and fate-review--fetch
-                 (plist-member fate-review--store :threads)
-                 (propertize "↻ " 'face 'shadow))
-            (cond ((and fate-review--fetch
-                        (not (plist-member fate-review--store :threads)))
-                   (propertize "fetching threads…" 'face 'shadow))
-                  ((> open 0)
-                   (propertize (fate/review--count open "open thread")
-                               'face 'warning))
-                  ((propertize "no open threads" 'face 'shadow)))
-            (and fate-review--news
-                 (> (hash-table-count fate-review--news) 0)
-                 (propertize (format " · ✦%d"
-                                     (hash-table-count fate-review--news))
-                             'face 'fate-review-news)))
+       (if (fate/review--local-p)
+           (list (format "working tree as of %s"
+                         (format-time-string
+                          "%H:%M" (oref forge-buffer-topic taken)))
+                 (propertize (substitute-command-keys
+                              "\\<fate-review-mode-map>\\[fate/review-refresh] \
+reads it again")
+                             'face 'shadow))
+	 (with-slots (state draft-p) forge-buffer-topic
+		     (list (format "%s%s" state (if draft-p ", draft" ""))
+			   (pcase (plist-get status :ci)
+			     ('success (propertize "✓ CI" 'face 'success))
+			     ('failed (propertize "✗ CI" 'face 'error))
+			     ('running (propertize "● CI" 'face 'warning)))
+			   (and-let* ((names (plist-get status :approved)))
+			     (propertize (concat "✓ " (string-join names ", "))
+					 'face 'success))
+			   (and-let* ((names (plist-get status :changes)))
+			     (propertize (concat "✗ " (string-join names ", "))
+					 'face 'error))
+			   (and-let* ((names (seq-difference
+					      fate-review--reviewers
+					      (append (plist-get status :approved)
+						      (plist-get status :changes)))))
+			     (concat (propertize "waiting on " 'face 'shadow)
+				     (string-join names ", ")))))))
+     (list (unless (fate/review--local-p)
+             (concat
+              (and fate-review--fetch
+                   (plist-member fate-review--store :threads)
+                   (propertize "↻ " 'face 'shadow))
+              (cond ((and fate-review--fetch
+                          (not (plist-member fate-review--store :threads)))
+                     (propertize "fetching threads…" 'face 'shadow))
+                    ((> open 0)
+                     (propertize (fate/review--count open "open thread")
+				 'face 'warning))
+                    ((propertize "no open threads" 'face 'shadow)))
+              (and fate-review--news
+                   (> (hash-table-count fate-review--news) 0)
+                   (propertize (format " · ✦%d"
+                                       (hash-table-count fate-review--news))
+                               'face 'fate-review-news))))
            (and (> drafts 0)
-                (propertize (format "✎ %d to submit" drafts) 'face 'warning))
+                (propertize (format (if (fate/review--local-p)
+                                        "✎ %d for the agent"
+                                      "✎ %d to submit")
+                                    drafts)
+                            'face 'warning))
            (substitute-command-keys
             "\\<fate-review-mode-map>\\[fate/review-menu] keys")))))
 
@@ -2291,8 +2333,15 @@ Until then the diff can be read, which is all some reviews need."
     (setq drawing nil)))
 
 (defun fate-review-refresh-buffer ()
-  (let* ((pullreq (closql-reload forge-buffer-topic))
+  (let* ((local (fate/review--local-p))
+         (pullreq (cond ((not local) (closql-reload forge-buffer-topic))
+                        ;; g takes the working tree as it is now.
+                        ((eq fate-review--fetch t)
+                         (setq fate-review--fetch nil)
+                         (fate/review--local-update forge-buffer-topic))
+                        (forge-buffer-topic)))
          (repo (forge-get-repository pullreq))
+         (revs (list (oref pullreq base-rev) (oref pullreq head-rev)))
          (buffer (current-buffer))
          (width (1- (window-body-width (get-buffer-window nil t))))
          (old (and (not (eq fate-review--pending 'unset)) magit-root-section))
@@ -2303,9 +2352,11 @@ Until then the diff can be read, which is all some reviews need."
     (setq forge-buffer-topic pullreq)
     ;; Of the rows Forge keeps, (ID LOGIN NAME), only who it is.
     (setq fate-review--reviewers (mapcar #'cadr (oref pullreq review-requests)))
-    (unless (eql width fate-review--width)
+    (unless (and (eql width fate-review--width)
+                 (equal revs (gethash :revs fate-review--rendered)))
       (setq fate-review--width width)
-      (clrhash fate-review--rendered))
+      (clrhash fate-review--rendered)
+      (puthash :revs revs fate-review--rendered))
     (setq fate-review--store (fate/review--read-store))
     (when (eq fate-review--pending 'unset)
       ;; Shown at once as last fetched, while they are fetched again.
@@ -2481,6 +2532,97 @@ remote is fetched first only if the commits are not here."
          (let ((default-directory dir))
            (funcall then)))))))
 
+;;;; Local changes
+
+;; Changes of one's own, not pushed or not even committed, are reviewed
+;; the same way: as if they were a pull-request from BASE to a commit
+;; of the working tree.  That commit is made with a copy of the index,
+;; so the one that is staged is left alone, and with a fixed author and
+;; date, so the same tree is the same commit.  There is no forge to send
+;; the comments to; they go to a code agent instead.
+
+(defun fate/review--snapshot ()
+  "Return a commit of the working tree as it is, untracked files included.
+Ignored files are not, as git does not see them."
+  (let* ((index (make-temp-name
+                 (expand-file-name "fate-review-index" temporary-file-directory)))
+         (process-environment
+          (append (list (concat "GIT_INDEX_FILE=" index)
+                        "GIT_AUTHOR_NAME=fate-review"
+                        "GIT_AUTHOR_EMAIL=fate-review@localhost"
+                        "GIT_AUTHOR_DATE=@0 +0000"
+                        "GIT_COMMITTER_NAME=fate-review"
+                        "GIT_COMMITTER_EMAIL=fate-review@localhost"
+                        "GIT_COMMITTER_DATE=@0 +0000")
+                  process-environment)))
+    (unwind-protect
+        (progn
+          ;; Copied, git trusts what it knows of the files that did not
+          ;; change since: else it reads them all.
+          (when-let* ((real (expand-file-name "index" (magit-gitdir)))
+                      (_(file-exists-p real)))
+            (copy-file real index))
+          (or (and (magit-git-success "add" "--all")
+                   (magit-git-string "commit-tree" (magit-git-string "write-tree")
+                                     "-p" "HEAD" "-m" "Working tree"))
+              (user-error "Cannot take a snapshot of the working tree: %s"
+                          (magit-git-string "status" "--short"))))
+      (when (file-exists-p index)
+        (delete-file index)))))
+
+(defun fate/review--local-update (local)
+  "Point LOCAL at its base and at the working tree as they are now."
+  (oset local base-rev (or (magit-rev-parse (concat (oref local base-ref)
+                                                    "^{commit}"))
+                           (user-error "No commit %s" (oref local base-ref))))
+  (oset local head-rev (fate/review--snapshot))
+  (oset local taken (current-time))
+  local)
+
+;;;###autoload
+(defun fate/review-local (base)
+  "Review the changes of the working tree since BASE, committed or not.
+BASE is the upstream of the branch, so what is not pushed yet is
+reviewed with what is not committed, else HEAD.  With a prefix
+argument, ask for BASE.  Comments go to a code agent; see
+`fate/review-agent'."
+  (interactive
+   (list (if current-prefix-arg
+             (magit-read-branch-or-commit "Review changes since"
+                                          (magit-get-upstream-branch))
+           (or (magit-get-upstream-branch) "HEAD"))))
+  (unless (ignore-errors (require 'codediff-core) (codediff--load) t)
+    (user-error "Reviewing needs codediff, see https://github.com/braineo/codediff"))
+  (let* ((default-directory (or (magit-toplevel)
+                                (user-error "Not in a git repository")))
+         (branch (magit-get-current-branch))
+         (local (fate-review-local
+                 :base-ref base :head-ref (or branch "HEAD")
+                 :number (concat "local-" (string-replace
+                                           "/" "-" (format "%s-%s"
+                                                           (or branch "HEAD")
+                                                           base)))
+                 :title (if (equal base "HEAD")
+                            "Uncommitted changes"
+                          (let ((n (string-to-number
+                                    (magit-git-string "rev-list" "--count"
+                                                      (concat base "..HEAD")))))
+                            (if (= n 0)
+                                "Uncommitted changes"
+                              (format "%s and uncommitted changes"
+                                      (fate/review--count n "commit")))))))
+         (winconf (current-window-configuration))
+         (magit-display-buffer-function
+          (lambda (buffer) (display-buffer buffer '(display-buffer-full-frame)))))
+    (fate/review--local-update local)   ;fail before there is a buffer
+    (magit-setup-buffer #'fate-review-mode nil
+      :buffer (format "*forge-review: %s local*"
+                      (file-name-nondirectory
+                       (directory-file-name default-directory)))
+      :directory default-directory
+      (forge-buffer-topic local)
+      (fate-review--winconf winconf))))
+
 (defun fate/review-quit ()
   "Bury the review and go back to the windows there were before it."
   (interactive)
@@ -2622,23 +2764,73 @@ The lines are as they are in the file, not wrapped, cut or padded."
 ;;; Drafts
 
 (defun fate/review--write (target header &optional body)
-  "Pop up a buffer to write TARGET in, below the diff so that stays visible."
+  "Pop up a buffer to write TARGET in, below the diff so that stays visible.
+For local changes a plain one, as there is no forge to post to."
   (let ((display-buffer-overriding-action
          '(display-buffer-below-selected (window-height . 0.3))))
-    (forge--setup-post-buffer forge-buffer-topic #'fate/review--save
-      (format "%%i;review-%s" (or (plist-get target :id) "summary"))
-      (string-replace "%" "%%" header)
-      `((fate-review--target ,target))
-      (lambda ()
-        (when (and body (= (point-min) (point-max)))
-          (insert body))))))
+    (if (fate/review--local-p)
+        (let ((review (current-buffer))
+              (winconf (current-window-configuration)))
+          (pop-to-buffer (generate-new-buffer "*review-comment*"))
+          ;; As `forge-post-mode' would, which this config bases on it.
+          (if (fboundp 'markdown-ts-mode) (markdown-ts-mode) (gfm-mode))
+          (fate-review-note-mode)
+          (setq-local fate-review--target target
+                      forge--pre-post-buffer review
+                      forge--pre-post-winconf winconf
+                      header-line-format header)
+          (when body (insert body)))
+      (forge--setup-post-buffer forge-buffer-topic #'fate/review--save
+				(format "%%i;review-%s" (or (plist-get target :id) "summary"))
+				(string-replace "%" "%%" header)
+				`((fate-review--target ,target))
+				(lambda ()
+				  (when (and body (= (point-min) (point-max)))
+				    (insert body)))))))
 
 (defun fate/review--edit-draft (draft header)
   (fate/review--write
    draft
-   (format "%s of %s — C-c C-c saves a draft, C-u C-c C-c posts right away"
-           header (oref forge-buffer-topic slug))
+   (if (fate/review--local-p)
+       (format "%s — C-c C-c saves a draft, C-c C-k cancels" header)
+     (format "%s of %s — C-c C-c saves a draft, C-u C-c C-c posts right away"
+             header (oref forge-buffer-topic slug)))
    (plist-get draft :body)))
+
+(defvar-keymap fate-review-note-mode-map
+  "C-c C-c" #'fate/review-note-done
+  "C-c C-k" #'fate/review-note-cancel)
+
+(define-minor-mode fate-review-note-mode
+  "Minor mode for writing a comment on local changes.")
+
+(defun fate/review-note-cancel ()
+  "Leave the comment unsaved."
+  (interactive)
+  (let ((winconf forge--pre-post-winconf))
+    (kill-buffer)
+    (set-window-configuration winconf)))
+
+(defun fate/review-note-done ()
+  "Save the comment as a draft or, for the summary, hand all to the agent."
+  (interactive)
+  (let ((body (string-trim (buffer-substring-no-properties
+                            (point-min) (point-max))))
+        (review forge--pre-post-buffer)
+        (target fate-review--target))
+    (with-current-buffer review
+      (cond ((plist-get target :summary)
+             (fate/review--agent
+              (or (seq-filter (##plist-get % :draft) (fate/review--items))
+                  (and (string-empty-p body) (user-error "Nothing to send")))
+              body))
+            ((string-empty-p body) (user-error "Empty comment"))
+            ((fate/review--set-draft (plist-put (copy-sequence target)
+                                                :body body)))))
+    (fate/review-note-cancel)
+    (fate/review--in review
+      (fate/review--update (fate/review--path target)
+                           (plist-get target :id)))))
 
 (defun fate/review-comment ()
   "Write a comment; it is saved as a draft until the review is submitted.
@@ -2782,6 +2974,10 @@ unless there is none to choose, as on a pull-request of your own."
   (interactive)
   (fate/review--write
    '(:summary t)
+   (if (fate/review--local-p)
+       (format "What else the agent is to know, may be empty — C-c C-c \
+hands it this with %d draft(s)"
+               (length (plist-get fate-review--store :drafts)))
    (format "Summary of the review of %s, may be empty — C-c C-c %s \
 with %d draft(s)"
            (oref forge-buffer-topic slug)
@@ -2790,7 +2986,7 @@ with %d draft(s)"
                      forge-buffer-topic))
                "asks for the verdict and submits it"
              "submits it as a comment")
-           (length (plist-get fate-review--store :drafts)))))
+           (length (plist-get fate-review--store :drafts))))))
 
 (defun fate/review--publish (repo pullreq review body)
   (with-current-buffer review
@@ -2829,6 +3025,127 @@ submit again later"))
                (fate/review--refresh)
                (signal (car err) (cdr err))))
       (setq fate-review--fetch t))))
+
+;;; Code agent
+
+(defcustom fate/review-agent #'fate/review-agent-claude-code-ide
+  "Function that hands a code agent a prompt, the comments to address.
+It is called with the prompt, in the checkout the comments are about,
+so that an agent can be found by its project.  `kill-new' leaves the
+prompt to be pasted into any agent."
+  :type '(choice (function-item fate/review-agent-claude-code-ide)
+                 (function-item kill-new)
+                 function)
+  :group 'forge)
+
+(declare-function claude-code-ide--resolve-session "ext:claude-code-ide")
+(declare-function claude-code-ide-send-prompt "ext:claude-code-ide")
+
+(defun fate/review-agent-claude-code-ide (prompt)
+  "Send PROMPT to the Claude Code of this project, by claude-code-ide.
+With none running, start one and leave PROMPT to be yanked into it."
+  (require 'claude-code-ide)
+  (if-let* ((session (claude-code-ide--resolve-session 'auto)))
+      ;; Pasted, bracketed, so that its newlines do not each send it.
+      (claude-code-ide-send-prompt (concat "\e[200~" prompt "\e[201~")
+                                   session)
+    ;; Not handed over: an error, so drafts are kept.
+    (kill-new prompt)
+    (condition-case err
+        (call-interactively #'claude-code-ide)
+      (error (user-error "The review is on the kill ring; Claude Code \
+did not start: %s" (error-message-string err))))
+    (user-error "Claude Code is starting; yank the review into it")))
+
+(defun fate/review--agent-item (item)
+  "Return ITEM, a thread or a draft, as a part of a prompt."
+  (let* ((side (plist-get item :side))
+         (line (or (plist-get item :line) (plist-get item :orig-line)))
+         (start (or (plist-get item :start-line)
+                    (nth (if (eq side 'old) 1 2) (plist-get item :start))
+                    line))
+         (lines (plist-get (fate/review--item-file item) :lines))
+         (rows (and lines line
+                    (cl-loop for n from start to line
+                             for row = (gethash (cons side n) lines)
+                             when row collect row)))
+         (removed (and rows (seq-every-p (##eq (car %) ?-) rows)))
+         (draft (or (plist-get item :reply-draft)
+                    (and (plist-get item :draft) item))))
+    ;; The agent sees the new file: unchanged lines are numbered there.
+    (when (and rows (eq side 'old) (not removed))
+      (setq start (nth 2 (car rows)) line (nth 2 (car (last rows)))))
+    (concat
+     "## " (or (plist-get item :path) "On the whole")
+     (cond ((not line) "")
+           ((eql start line) (format ":%d" line))
+           ((format ":%d-%d" start line)))
+     (and removed " (removed lines, numbered as they were)")
+     "\n"
+     (and rows (format "```\n%s\n```\n"
+                       (mapconcat (##nth 3 %) rows "\n")))
+     (mapconcat (pcase-lambda (`(,author ,_ ,body))
+                  (format "%s: %s\n" author (string-trim body)))
+                (append (plist-get item :comments)
+                        (and draft
+                             (list (list (or fate-review--me "reviewer") nil
+                                         (plist-get draft :body)))))))))
+
+(defun fate/review--agent (items &optional note)
+  "Hand ITEMS, threads and drafts, to the code agent, NOTE as well.
+Drafts of local changes have nowhere else to go, so they are done with."
+  (let* ((topic forge-buffer-topic)
+         (local (fate/review--local-p))
+         (dir (if local
+                  default-directory
+                (or (fate/review--worktree topic)
+                    (user-error "The agent needs %s checked out"
+                                (oref topic slug))))))
+    (let ((default-directory dir))
+      (funcall
+       fate/review-agent
+       (substring-no-properties
+        (concat
+        (if local
+            (format "Address these review comments on my changes since %s."
+                    (oref topic base-ref))
+          (format "Address these review comments on pull-request %s \
+\"%s\", which is checked out here." (oref topic slug) (oref topic title)))
+        "  Each gives the file and lines it is about, as they are now, \
+and the code there.  Where a comment only asks something, answer it \
+rather than change the code.\n\n"
+        (and note (not (string-empty-p note)) (concat note "\n\n"))
+        (mapconcat #'fate/review--agent-item items "\n")))))
+    (if (not local)
+        (message "Handed %s to the agent; drafts are still to submit"
+                 (fate/review--count (length items) "comment"))
+      (dolist (item items)
+        (when (plist-get item :draft)
+          (fate/review--set-draft item t)))
+      (message "Handed %s to the agent"
+               (fate/review--count (length items) "comment")))))
+
+(defun fate/review-send-to-agent (&optional all)
+  "Hand the thread or draft at point to a code agent, to address it.
+Elsewhere, or with a prefix argument ALL, hand it all that is open:
+the threads not resolved, and the drafts.  The agent works in the
+checkout; see `fate/review-agent'."
+  (interactive "P")
+  (let* ((item (and (not all) (fate/review--thread-at-point)))
+         (items (if item
+                    (list item)
+                  (seq-filter (##or (plist-get % :draft)
+                                    (plist-get % :reply-draft)
+                                    (fate/review--open-p %))
+                              (fate/review--items)))))
+    (unless items
+      (user-error "Nothing open to hand to the agent"))
+    (when (or item (y-or-n-p (format "Hand %s to the agent? "
+                                     (fate/review--count (length items)
+                                                         "comment"))))
+      (fate/review--agent items)
+      (when (fate/review--local-p)
+        (fate/review--update)))))
 
 ;;; Commands
 
@@ -3052,37 +3369,82 @@ There `i +' and `i -' change its size, and `q' leaves."
       (insert-image image))
     (goto-char (point-min))))
 
+(defun fate/review--worktree-directory (pullreq)
+  "Return where to check PULLREQ out: in .worktree/ of the main worktree.
+That folder is added to the clone's info/exclude, so git leaves it be."
+  (let* ((main (car (car (magit-list-worktrees))))
+         (exclude (expand-file-name "info/exclude" (magit-gitdir nil t))))
+    (with-temp-buffer
+      (when (file-exists-p exclude)
+        (insert-file-contents exclude))
+      (unless (re-search-forward "^/?\\.worktree/?$" nil t)
+        (goto-char (point-max))
+        (unless (bolp) (insert "\n"))
+        (insert "/.worktree/\n")
+        (make-directory (file-name-directory exclude) t)
+        (write-region nil nil exclude nil 'silent)))
+    (expand-file-name
+     (with-slots (number head-ref) pullreq
+       (if head-ref
+           (format "%s-%s" number (string-replace "/" "-" head-ref))
+         (format "%s" number)))
+     (expand-file-name ".worktree" main))))
+
+(defun fate/review--checkout-safe-p ()
+  "Return non-nil if checking out another branch here loses nothing.
+Nothing is modified or staged, nothing is under way, as a rebase, and
+HEAD is on a branch or in some ref, so no commit is left dangling."
+  (not (or (magit-anything-modified-p)
+           (magit-rebase-in-progress-p) (magit-merge-in-progress-p)
+           (magit-am-in-progress-p) (magit-sequencer-in-progress-p)
+           (magit-bisect-in-progress-p)
+           (and (not (magit-get-current-branch))
+                (not (magit-git-string "for-each-ref" "--count=1"
+                                       "--contains" "HEAD"))))))
+
 (defun fate/review--worktree (pullreq)
   "Return the worktree that has PULLREQ checked out at its head, if any.
 A worktree on its branch behind the head is fast-forwarded to it.
-With none on its branch, offer to check it out in a new one."
-  (let* ((head (oref pullreq head-rev))
-         (branch (forge--pullreq-branch-active pullreq))
-         (worktrees (magit-list-worktrees)))
-    (if-let* ((wt (or (seq-find (##equal (nth 1 %) head) worktrees)
+With none on its branch, check it out here if that is safe (see
+`fate/review--checkout-safe-p'), and else offer a new worktree in
+.worktree/ of the clone."
+  (let ((head (oref pullreq head-rev)))
+    (cl-flet ((find ()
+                (let ((branch (forge--pullreq-branch-active pullreq))
+                      (worktrees (magit-list-worktrees)))
+                  (or (seq-find (##equal (nth 1 %) head) worktrees)
                       (and branch
-                           (seq-find (##equal (nth 2 %) branch) worktrees)))))
+                           (seq-find (##equal (nth 2 %) branch) worktrees))))))
+      (unless (find)
+        (if (fate/review--checkout-safe-p)
+            (let ((was (or (magit-get-current-branch) "a detached HEAD")))
+              (magit--checkout (forge--branch-pullreq pullreq))
+              (message "Checked %s out in %s, which was on %s"
+                       (oref pullreq slug) (abbreviate-file-name
+                                            default-directory)
+                       was))
+          (when (y-or-n-p (format "%s has changes; check %s out in a new \
+worktree? " (abbreviate-file-name default-directory) (oref pullreq slug)))
+            (forge-checkout-worktree (fate/review--worktree-directory pullreq)
+                                     pullreq))))
+      (when-let* ((wt (find)))
         (let ((default-directory (car wt)))
           (cond ((equal (nth 1 wt) head) (car wt))
                 ((magit-git-success "merge" "--ff-only" head) (car wt))
                 ((message "%s cannot be fast-forwarded to %s; showing a blob"
-                          branch (substring head 0 8))
-                 nil)))
-      (when (y-or-n-p (format "Check %s out in a new worktree? "
-                              (oref pullreq slug)))
-        (forge-checkout-worktree
-         (funcall forge-checkout-worktree-read-directory-function pullreq)
-         pullreq)
-        (car (seq-find (##equal (nth 1 %) head) (magit-list-worktrees)))))))
+                          (nth 2 wt) (substring head 0 8))
+                 nil)))))))
 
 (defun fate/review-visit ()
   "Visit the line at point, of the thread or the file at point.
 If the pull-request is checked out in some worktree, visit the file
 there, where LSP and everything else works, else a blob of it.  A
-worktree on its branch is fast-forwarded to its head first, and with
-none, checking it out in a new one is offered.  The
-old side is always a blob.  The review keeps the whole frame for when
-you come back to it; beside a file its two columns would not fit.
+worktree on its branch is fast-forwarded to its head first.  With
+none, it is checked out here if nothing would be lost, and else in a
+new worktree in .worktree/, if you will.  Local changes are visited
+in the working tree.  The old side is always a blob.  The review
+keeps the whole frame for when you come back to it; beside a file its
+two columns would not fit.
 On a picture of a comment, marked with ▨, show that at its full size."
   (interactive)
   (if-let* ((what (get-text-property (point) 'fate-review-picture)))
@@ -3090,7 +3452,9 @@ On a picture of a comment, marked with ▨, show that at its full size."
     (pcase-let* ((`(,path ,old-path ,side ,line) (fate/review--location))
                  (head (oref forge-buffer-topic head-rev))
                  (worktree (and (not (eq side 'old))
-                                (fate/review--worktree forge-buffer-topic))))
+                                (if (fate/review--local-p)
+                                    default-directory
+                                  (fate/review--worktree forge-buffer-topic)))))
       (cond
         ((eq side 'old)
          (magit-find-file (fate/review--merge-base forge-buffer-topic)
@@ -3110,7 +3474,9 @@ On a picture of a comment, marked with ▨, show that at its full size."
   (interactive)
   (pcase-let ((`(,path ,old-path) (fate/review--location)))
     (magit-ediff-compare (fate/review--merge-base forge-buffer-topic)
-                         (oref forge-buffer-topic head-rev)
+                         ;; The working tree itself, to edit in Ediff.
+                         (and (not (fate/review--local-p))
+                              (oref forge-buffer-topic head-rev))
                          old-path path)))
 
 (transient-define-prefix fate/review-menu ()
@@ -3119,7 +3485,8 @@ On a picture of a comment, marked with ▨, show that at its full size."
     ("c" "comment, reply or edit draft" fate/review-comment)
     ("k" "delete draft" fate/review-delete-draft)
     ("t" "resolve or unresolve thread" fate/review-toggle-resolved)
-    ("s" "submit review" fate/review-submit)]
+    ("s" "submit review" fate/review-submit)
+    ("a" "hand to agent" fate/review-send-to-agent)]
    ["File"
     ("v" "toggle viewed" fate/review-toggle-viewed)
     ("RET" "visit line in file" fate/review-visit)
