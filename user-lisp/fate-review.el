@@ -34,7 +34,8 @@
 ;;   SPC DEL     scroll
 ;;   + -         more or less context
 ;;   d           go to the description and unfold it
-;;   g           fetch the threads again
+;;   g           fetch the threads again; of local changes, read the
+;;               working tree again, which coming back to the review does too
 ;;   ?           show all of this as a menu
 ;;
 ;; Drafts and viewed marks are kept in the repository's git directory.
@@ -1488,6 +1489,7 @@ Run after each command."
   (add-hook 'window-size-change-functions #'fate/review--fit nil t)
   (add-hook 'post-command-hook #'fate/review--peek nil t)
   (add-hook 'post-command-hook #'fate/review--see nil t)
+  (add-hook 'window-selection-change-functions #'fate/review--catch-up nil t)
   (setq-local redisplay-highlight-region-function
               #'fate/review--highlight-region)
   (setq-local region-extract-function #'fate/review--region-extract)
@@ -2580,6 +2582,18 @@ Ignored files are not, as git does not see them."
   local)
 
 ;;;###autoload
+(defun fate/review--catch-up (window)
+  "Show the working tree as it is now on coming back to a local review.
+Edits made meanwhile, in Emacs or by an agent, are shown without g."
+  (with-current-buffer (window-buffer window)
+    (when (and (eq window (selected-window)) (fate/review--local-p))
+      (when-let* ((head (ignore-errors (fate/review--snapshot))))
+        (oset forge-buffer-topic taken (current-time))
+        (if (equal head (oref forge-buffer-topic head-rev))
+            (force-mode-line-update)
+          (oset forge-buffer-topic head-rev head)
+          (fate/review--refresh))))))
+
 (defun fate/review-local (base)
   "Review the changes of the working tree since BASE, committed or not.
 BASE is the upstream of the branch, so what is not pushed yet is
@@ -2857,7 +2871,9 @@ line at point or on the lines in the region, on the side point is on."
                                             (1- (region-end)))
                                      (point))
                                    (nth 1 (fate/review--row (point))))
-                 (user-error "Not on a diff line")))
+                 (user-error
+                  (substitute-command-keys "Not on a diff line; \\<fate-review-mode-map>\
+\\[fate/review-next-change] goes to the next change"))))
             (`(,start-file ,_ ,start-line)
              (and (use-region-p)
                   (fate/review--row (region-beginning) side)))
@@ -3031,7 +3047,8 @@ submit again later"))
 (defcustom fate/review-agent #'fate/review-agent-claude-code-ide
   "Function that hands a code agent a prompt, the comments to address.
 It is called with the prompt, in the checkout the comments are about,
-so that an agent can be found by its project.  `kill-new' leaves the
+so that an agent can be found by its project.  It may return a note
+on how that went, shown after what was handed.  `kill-new' leaves the
 prompt to be pasted into any agent."
   :type '(choice (function-item fate/review-agent-claude-code-ide)
                  (function-item kill-new)
@@ -3040,22 +3057,34 @@ prompt to be pasted into any agent."
 
 (declare-function claude-code-ide--resolve-session "ext:claude-code-ide")
 (declare-function claude-code-ide-send-prompt "ext:claude-code-ide")
+(declare-function claude-code-ide-mcp-session-client "ext:claude-code-ide-mcp")
 
 (defun fate/review-agent-claude-code-ide (prompt)
   "Send PROMPT to the Claude Code of this project, by claude-code-ide.
-With none running, start one and leave PROMPT to be yanked into it."
+With none running, one is started, and PROMPT sent once it is ready:
+connected to Emacs, which it is only past its own questions, as
+whether to trust the folder.  Till then PROMPT is on the kill ring."
   (require 'claude-code-ide)
-  (if-let* ((session (claude-code-ide--resolve-session 'auto)))
-      ;; Pasted, bracketed, so that its newlines do not each send it.
-      (claude-code-ide-send-prompt (concat "\e[200~" prompt "\e[201~")
-                                   session)
-    ;; Not handed over: an error, so drafts are kept.
-    (kill-new prompt)
-    (condition-case err
-        (call-interactively #'claude-code-ide)
-      (error (user-error "The review is on the kill ring; Claude Code \
-did not start: %s" (error-message-string err))))
-    (user-error "Claude Code is starting; yank the review into it")))
+  (let ((session (or (claude-code-ide--resolve-session 'auto)
+                     (progn (call-interactively #'claude-code-ide)
+                            (claude-code-ide--resolve-session 'auto))))
+        (tries 600))
+    (cl-labels
+        ((send ()
+           (cond ((claude-code-ide-mcp-session-client session)
+                  ;; Pasted, bracketed, so that its newlines do not
+                  ;; each send it.
+                  (claude-code-ide-send-prompt
+                   (concat "\e[200~" prompt "\e[201~") session))
+                 ((> (decf tries) 0)
+                  (run-with-timer 0.5 nil #'send))
+                 ((message "Claude Code did not get ready; the review is \
+on the kill ring")))))
+      (if (claude-code-ide-mcp-session-client session)
+          (send)
+        (kill-new prompt)
+        (run-with-timer 0.5 nil #'send)
+        "which gets it once it is ready"))))
 
 (defun fate/review--agent-item (item)
   "Return ITEM, a thread or a draft, as a part of a prompt."
@@ -3096,34 +3125,34 @@ did not start: %s" (error-message-string err))))
 Drafts of local changes have nowhere else to go, so they are done with."
   (let* ((topic forge-buffer-topic)
          (local (fate/review--local-p))
-         (dir (if local
-                  default-directory
-                (or (fate/review--worktree topic)
-                    (user-error "The agent needs %s checked out"
-                                (oref topic slug))))))
-    (let ((default-directory dir))
-      (funcall
-       fate/review-agent
-       (substring-no-properties
-        (concat
-        (if local
-            (format "Address these review comments on my changes since %s."
-                    (oref topic base-ref))
-          (format "Address these review comments on pull-request %s \
+         (prompt
+          (concat
+           (if local
+               (format "Address these review comments on my changes since %s."
+                       (oref topic base-ref))
+             (format "Address these review comments on pull-request %s \
 \"%s\", which is checked out here." (oref topic slug) (oref topic title)))
-        "  Each gives the file and lines it is about, as they are now, \
+           "  Each gives the file and lines it is about, as they are now, \
 and the code there.  Where a comment only asks something, answer it \
 rather than change the code.\n\n"
-        (and note (not (string-empty-p note)) (concat note "\n\n"))
-        (mapconcat #'fate/review--agent-item items "\n")))))
-    (if (not local)
-        (message "Handed %s to the agent; drafts are still to submit"
-                 (fate/review--count (length items) "comment"))
+           (and note (not (string-empty-p note)) (concat note "\n\n"))
+           (mapconcat #'fate/review--agent-item items "\n")))
+         (said (let ((default-directory
+                      (if local
+                          default-directory
+                        (or (fate/review--worktree topic)
+                            (user-error "The agent needs %s checked out"
+                                        (oref topic slug))))))
+                 (funcall fate/review-agent
+                          (substring-no-properties prompt)))))
+    (when local
       (dolist (item items)
         (when (plist-get item :draft)
-          (fate/review--set-draft item t)))
-      (message "Handed %s to the agent"
-               (fate/review--count (length items) "comment")))))
+          (fate/review--set-draft item t))))
+    (message "Handed %s to the agent%s%s"
+             (fate/review--count (length items) "comment")
+             (if local "" "; drafts are still to submit")
+             (if (stringp said) (concat ", " said) ""))))
 
 (defun fate/review-send-to-agent (&optional all)
   "Hand the thread or draft at point to a code agent, to address it.
@@ -3484,9 +3513,13 @@ On a picture of a comment, marked with ▨, show that at its full size."
   [["Comment"
     ("c" "comment, reply or edit draft" fate/review-comment)
     ("k" "delete draft" fate/review-delete-draft)
-    ("t" "resolve or unresolve thread" fate/review-toggle-resolved)
-    ("s" "submit review" fate/review-submit)
-    ("a" "hand to agent" fate/review-send-to-agent)]
+    ("t" "resolve or unresolve thread" fate/review-toggle-resolved
+     :if-not fate/review--local-p)
+    ("s" fate/review-submit
+     :description (lambda () (if (fate/review--local-p)
+                                  "hand drafts to agent"
+                                "submit review")))
+    ("a" "hand this, or all open, to agent" fate/review-send-to-agent)]
    ["File"
     ("v" "toggle viewed" fate/review-toggle-viewed)
     ("RET" "visit line in file" fate/review-visit)
@@ -3500,8 +3533,11 @@ On a picture of a comment, marked with ▨, show that at its full size."
     ("M-p" "previous file" fate/review-previous-file)
     ("]" "next open thread" fate/review-next-thread)
     ("[" "previous open thread" fate/review-previous-thread)
-    ("d" "description" fate/review-description)
-    ("g" "fetch threads again" fate/review-refresh)]])
+    ("d" "description" fate/review-description :if-not fate/review--local-p)
+    ("g" fate/review-refresh
+     :description (lambda () (if (fate/review--local-p)
+                                  "read working tree again"
+                                "fetch threads again")))]])
 
 ;;; Images
 

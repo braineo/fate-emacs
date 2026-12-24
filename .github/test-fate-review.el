@@ -1824,6 +1824,14 @@ fontified once."
             ;; g takes the working tree as it is now.
             (write-region "one\nTWO\nthree\nfour\n" nil "a.txt")
             (fate/review-refresh)
-            (should (string-match-p "four" (buffer-string)))))
+            (should (string-match-p "four" (buffer-string)))
+            ;; And so does coming back to it, edited meanwhile or not.
+            (write-region "one\nTWO\nthree\nfive\n" nil "a.txt")
+            (set-window-buffer (selected-window) review)
+            (fate/review--catch-up (selected-window))
+            (should (string-match-p "five" (buffer-string)))
+            (let ((tick (buffer-modified-tick)))
+              (fate/review--catch-up (selected-window))
+              (should (= tick (buffer-modified-tick))))))
       (when (buffer-live-p review) (kill-buffer review))
       (delete-directory root t))))
