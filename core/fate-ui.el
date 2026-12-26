@@ -17,6 +17,10 @@
 (eval-when-compile
  (require 'core-load-paths))
 
+(defconst fate-ui--doom-theme
+  (and fate/theme (string-prefix-p "doom-" (symbol-name fate/theme)))
+  "Whether `fate/theme' is one of the doom themes.")
+
 ;; Minimal UI: menu/tool/scroll bars are disabled in early-init.el
 
 ;; the blinking cursor is nothing, but an annoyance
@@ -39,19 +43,32 @@
 ;; right border takes 1 pixel on right split buffer, make fringe visible
 (setopt window-divider-default-places t
         window-divider-default-bottom-width 1
-        window-divider-default-right-width 1
+        window-divider-default-right-width (if fate-ui--doom-theme 1 16)
         window-combination-resize t)
 (window-divider-mode)
+
+;; Room around and between things: a margin in the frame, a gutter between
+;; windows (it is the divider, so it can still be dragged) and taller lines.
+(unless fate-ui--doom-theme
+  (add-to-list 'default-frame-alist '(internal-border-width . 24))
+  (when (display-graphic-p)
+    (set-frame-parameter nil 'internal-border-width 24)))
+
+(defun fate/roomy-lines ()
+  "Spread the lines of this buffer, the text in the middle of each."
+  (setq-local line-spacing '(0.1 . 0.1)))
+
+(unless fate-ui--doom-theme
+  (dolist (hook '(prog-mode-hook text-mode-hook conf-mode-hook magit-mode-hook
+                  dired-mode-hook help-mode-hook helpful-mode-hook
+                  dashboard-mode-hook))
+    (add-hook hook #'fate/roomy-lines)))
 
 (when IS-MAC
   (add-to-list 'default-frame-alist '(ns-transparent-titlebar . t))
   (add-to-list 'default-frame-alist '(ns-appearance . dark)))
 
 ;; Theme
-(defconst fate-ui--doom-theme
-  (and fate/theme (string-prefix-p "doom-" (symbol-name fate/theme)))
-  "Whether `fate/theme' is one of the doom themes.")
-
 (use-package doom-themes
   :if fate-ui--doom-theme
   :config
@@ -80,6 +97,9 @@
 (defface fate-chip '((t :inherit highlight :weight bold))
   "Something that is on, or here, such as the number of this window.")
 
+(defface fate-chip-modified '((t :inherit fate-chip))
+  "What `fate-chip' is for, in a file with changes that are not saved.")
+
 (defface fate-chip-inactive '((t :inherit shadow))
   "What `fate-chip' is for, elsewhere.")
 
@@ -91,6 +111,7 @@
   :config
   (setopt modus-themes-to-toggle '(fate-ink fate-slate)
         modus-themes-to-rotate (append '(fate-ink fate-slate) modus-themes-items)
+        modus-themes-headings '((0 . (1.5)) (1 . (1.35)) (2 . (1.15)) (t . (1.0)))
         modus-themes-italic-constructs t
         ;; also makes completion matches and prompts bold
         modus-themes-bold-constructs t)
@@ -134,6 +155,10 @@
         ;; multiple-cursors.el
         `(mc/cursor-bar-face ((,c :background ,cursor)))
         `(mc/cursor-face ((,c :background ,cursor :foreground ,bg-main)))
+        ;; The gutter between windows is of no color
+        `(window-divider ((,c :foreground ,bg-main)))
+        `(window-divider-first-pixel ((,c :foreground ,bg-main)))
+        `(window-divider-last-pixel ((,c :foreground ,bg-main)))
         ;; A thin bar, see `fate-diff-hl-bar'
         `(diff-hl-insert ((,c :foreground ,bg-added-fringe :background ,fringe)))
         `(diff-hl-delete ((,c :foreground ,bg-removed-fringe :background ,fringe)))
@@ -150,9 +175,7 @@
   "Set this buffer apart from code by the background of `fate-panel'."
   (face-remap-add-relative 'default 'fate-panel)
   (face-remap-add-relative 'fringe 'fate-panel)
-  (face-remap-add-relative 'mode-line 'fate-panel)
-  (face-remap-add-relative 'mode-line-active 'fate-panel)
-  (face-remap-add-relative 'mode-line-inactive 'fate-panel))
+  (face-remap-add-relative 'header-line 'fate-panel))
 
 (dolist (hook '(fate-rg-mode-hook fate-portfolio-view-mode-hook
                 lsp-bridge-ref-mode-hook help-mode-hook
@@ -169,18 +192,68 @@
   :hook (after-init . doom-modeline-mode)
   :custom
   (doom-modeline-buffer-file-name-style 'truncate-upto-project)
-  (doom-modeline-height (+ (frame-char-height) 10))
+  (doom-modeline-height (+ (frame-char-height) 22))
+  (doom-modeline-bar-width 1)
   (doom-modeline-vcs-max-length 28)
-  ;; LF and UTF-8 go without saying; anything else is shown
-  (doom-modeline-buffer-encoding 'nondefault)
+  (doom-modeline-window-width-limit 70)
+  (doom-modeline-position-column-line-format '("L%l:%c"))
+  (doom-modeline-total-line-number t)
+  (doom-modeline-indent-info t)
+  (doom-modeline-enable-word-count t)
+  (doom-modeline-continuous-word-count-modes
+    '(markdown-mode markdown-ts-mode gfm-mode org-mode fate-portfolio-mode))
   (doom-modeline-unicode-number nil)
   :config
-  (define-advice doom-modeline-segment--window-number (:filter-return (number) chip)
-    "Show the window NUMBER as a chip."
-    (and number
-         (concat " " (propertize number 'face (if (doom-modeline--active)
-                                                  'fate-chip
-                                                'fate-chip-inactive))))))
+  (column-number-mode)
+  ;; In a narrow window these make room for the branch and the diagnostics.
+  (dolist (segment '(doom-modeline-segment--indent-info
+                     doom-modeline-segment--buffer-encoding))
+    (advice-add segment :before-while
+                (lambda (&rest _) (> (window-total-width) 110))))
+  ;; So does the name of the language, whose icon stays, in a narrower one.
+  (dolist (segment '(doom-modeline-segment--misc-info
+                     doom-modeline-segment--major-mode))
+    (advice-add segment :before-while
+                (lambda (&rest _)
+                  (or (not buffer-file-name) (> (window-total-width) 95)))))
+  (define-advice doom-modeline-segment--window-number (:override () chip)
+    "Show the number of the window, and by its color how the buffer stands."
+    (let ((number (if (fboundp 'winum-get-number-string)
+                      (winum-get-number-string)
+                    "")))
+      (concat
+       (propertize (if (string-empty-p (or number "")) " "
+                     (format " %s " (substring-no-properties number)))
+                   'face (cond ((not (doom-modeline--active)) 'fate-chip-inactive)
+                               ((and (buffer-modified-p) buffer-file-name)
+                                'fate-chip-modified)
+                               (t 'fate-chip))
+                   'help-echo "M-1 to M-9: go to the window of that number")
+       " "))))
+
+(defface fate-logo-name '((t :inherit shadow :height 1.3))
+  "The name below the logo.")
+
+(defun fate/logo (size)
+  "Return the logo as an image SIZE pixels tall, in the colors of the theme.
+Three blades turn around a point."
+  (let* ((color (lambda (face) (or (face-foreground face nil t) "#888888")))
+         (blade (lambda (angle from to id)
+                  (format "<linearGradient id='%s' x1='0' y1='1' x2='1' y2='0'>
+<stop offset='0' stop-color='%s'/><stop offset='1' stop-color='%s'/></linearGradient>
+<path transform='rotate(%d 100 100)' fill='url(#%s)'
+ d='M100 82 C96 52 108 24 140 6 C136 40 146 66 118 90 C113 85 107 82 100 82 Z'/>"
+                          id from to angle id))))
+    (create-image
+     (concat "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'>"
+             (funcall blade 0 (funcall color 'link) (funcall color 'font-lock-keyword-face) "a")
+             (funcall blade 120 (funcall color 'font-lock-keyword-face)
+                      (funcall color 'font-lock-function-name-face) "b")
+             (funcall blade 240 (funcall color 'font-lock-function-name-face)
+                      (funcall color 'link) "c")
+             (format "<circle cx='100' cy='100' r='8' fill='%s'/></svg>"
+                     (funcall color 'default)))
+     'svg t :height size :scale 1 :ascent 'center)))
 
 (use-package dashboard
   :custom
@@ -196,9 +269,31 @@
   (dashboard-items '((recents  . 10)
                      (projects . 10)))
   :config
-  (defun fate/dashboard-insert-space ()
-    "Begin the start page some way down the window."
-    (insert (make-string (/ (window-height) 6) ?\n)))
+  (defun fate/dashboard-insert-logo ()
+    "Insert the logo, some way down the window, and the name below it."
+    (insert (make-string (max 1 (/ (- (window-height) 32) 3)) ?\n))
+    (when (and (display-graphic-p) (image-type-available-p 'svg))
+      (let ((logo (fate/logo (* 7 (frame-char-height)))))
+        (insert (propertize " " 'display
+                            `(space :align-to (- center (0.5 . ,logo))))
+                (propertize " " 'display logo)
+                "\n\n")))
+    (dashboard-insert-center (propertize "f a t e" 'face 'fate-logo-name))
+    (insert "\n\n"))
+
+  (defun fate/dashboard-dim-directories (&rest _)
+    "Have the name of each file stand out from where it is."
+    (when-let* ((buffer (get-buffer dashboard-buffer-name)))
+      (with-current-buffer buffer
+        (save-excursion
+          (goto-char (point-min))
+          (while (re-search-forward "[~/][^ \n]*/\\(?:[^/ \n]+$\\)" nil t)
+            (let ((ov (make-overlay (match-beginning 0)
+                                    (save-excursion (search-backward "/") (1+ (point))))))
+              (overlay-put ov 'evaporate t)
+              (overlay-put ov 'face 'shadow)))))))
+
+  (advice-add 'dashboard-insert-startupify-lists :after #'fate/dashboard-dim-directories)
 
   (defun fate/dashboard-goto-first (&rest _)
     "Start out on the first recent file, past the space above it."
@@ -211,7 +306,7 @@
   (advice-add 'dashboard-insert-startupify-lists :after #'fate/dashboard-goto-first)
   (add-hook 'dashboard-after-initialize-hook #'fate/dashboard-goto-first)
 
-  (setq dashboard-startupify-list '(fate/dashboard-insert-space
+  (setq dashboard-startupify-list '(fate/dashboard-insert-logo
                                     dashboard-insert-navigator
                                     dashboard-insert-newline
                                     dashboard-insert-init-info
@@ -222,9 +317,23 @@
         ;; Format: "(icon title help action face prefix suffix)"
         dashboard-navigator-buttons
         `(((,(when (display-graphic-p)
+               (nerd-icons-codicon "nf-cod-folder"))
+             "Projects" "Switch to a project"
+             (lambda (&rest _) (call-interactively #'projectile-switch-project))
+             nil "" "    ")
+           (,(when (display-graphic-p)
+               (nerd-icons-codicon "nf-cod-search"))
+             "Search" "Search a directory"
+             (lambda (&rest _) (call-interactively #'consult-ripgrep))
+             nil "" "    ")
+           (,(when (display-graphic-p)
+               (nerd-icons-codicon "nf-cod-settings_gear"))
+             "Settings" "Open the settings of Fate Emacs"
+             (lambda (&rest _) (find-file custom-file)) nil "" "    ")
+           (,(when (display-graphic-p)
                (nerd-icons-codicon "nf-cod-github"))
              "Homepage" "Browse homepage"
-             (lambda (&rest _) (browse-url FATE-HOME)) nil "" "  ")
+             (lambda (&rest _) (browse-url FATE-HOME)) nil "" "    ")
            (,(when (display-graphic-p)
                (nerd-icons-mdicon "nf-md-update"))
              "Update" "Update Fate Emacs"

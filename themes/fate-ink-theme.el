@@ -15,6 +15,7 @@
      (bg-hl-line  "#171a1e")
      (bg-inactive "#171a1e")
      (bg-active   "#2b2e34")
+     (bg-bar      "#1c2028")
      (bg-region   "#272e3b")
      (border      "#33353b")
      (fg-main     "#f4f5f8")
