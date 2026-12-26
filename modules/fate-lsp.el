@@ -81,50 +81,6 @@
   (clrhash lsp-bridge-breadcrumb--icon-cache)
   (setq lsp-bridge-breadcrumb--bar-img nil))
 
-;; The breadcrumb begins with the path of the file, so that the bar at the top
-;; says where one is from the project down to the function, and is never empty.
-;; The mode line then needs no more than the name of the file.
-(defconst fate/breadcrumb-path-format '(:eval (fate/breadcrumb--path)))
-
-(defvar-local fate/breadcrumb--path nil
-  "The path in the breadcrumb and the name of the file it is of.")
-
-(defun fate/breadcrumb-path ()
-  "Have the breadcrumb of this buffer begin with the path of its file."
-  (setq fate/breadcrumb--path nil)
-  (when (listp header-line-format)
-    (setq header-line-format (delete fate/breadcrumb-path-format header-line-format)))
-  (if (and lsp-bridge-breadcrumb-mode header-line-format buffer-file-name)
-      (progn
-        (push fate/breadcrumb-path-format header-line-format)
-        (setq-local doom-modeline-buffer-file-name-style 'file-name))
-    (kill-local-variable 'doom-modeline-buffer-file-name-style))
-  (when (fboundp 'doom-modeline-update-buffer-file-name)
-    (doom-modeline-update-buffer-file-name)))
-
-(defun fate/breadcrumb--path ()
-  "Return the path of this file from its project on, or its name if narrow."
-  (unless (equal (nth 2 fate/breadcrumb--path) buffer-file-name)
-    (let* ((root (and-let* ((project (and (not (file-remote-p buffer-file-name))
-                                          (project-current))))
-                   (expand-file-name (project-root project))))
-           (path (if (and root (string-prefix-p root buffer-file-name))
-                     (file-relative-name buffer-file-name (file-name-parent-directory root))
-                   (abbreviate-file-name buffer-file-name)))
-           (parts (split-string (string-replace "%" "%%" path) "/" t))
-           (name (propertize (car (last parts)) 'help-echo buffer-file-name)))
-      (setq fate/breadcrumb--path
-            (list (concat (propertize (string-join (butlast parts) " › ") 'face 'shadow)
-                          (and (cdr parts) (propertize " › " 'face 'shadow))
-                          name)
-                  name buffer-file-name))))
-  (pcase-let ((`(,path ,name) fate/breadcrumb--path)
-              (symbols (window-parameter nil 'lsp-bridge-breadcrumb--last-header-line)))
-    (concat (propertize " " 'display '(space :align-to 0))
-            (if (> (+ (string-width path) (string-width (or symbols "")) 2) (window-width))
-                name
-              path))))
-
 (use-package lsp-bridge
   :vc (:url "https://github.com/manateelazycat/lsp-bridge")
   ;; Load after 1s idle, off the startup path.  Buffers opened before then
@@ -148,7 +104,6 @@
   (setq lsp-bridge-breadcrumb-separator (propertize "›" 'face 'shadow)
         ;; The face of the header line gives it its height
         lsp-bridge-breadcrumb-bar-height 1)
-  (add-hook 'lsp-bridge-breadcrumb-mode-hook #'fate/breadcrumb-path)
   (add-hook 'lsp-bridge-mode-hook #'lsp-bridge-breadcrumb-mode)
   :custom
   (acm-enable-tabnine nil)
