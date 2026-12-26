@@ -101,19 +101,43 @@
     (fate-path-bar--turn-on)
     (should-not fate-path-bar-mode)))
 
+(defvar lsp-bridge-breadcrumb-mode nil)
+
 (ert-deftest fpb-test-breadcrumb ()
-  "The path precedes the breadcrumb, whichever of the two comes first."
-  (let ((both (list fate-path-bar--format fate-path-bar--breadcrumb)))
-    (fpb-test--with-file "a.el" ""
-      (fate-path-bar--turn-on)
-      (push fate-path-bar--breadcrumb header-line-format)
-      (fate-path-bar--go-first)
-      (should (equal header-line-format both)))
-    (fpb-test--with-file "a.el" ""
-      (setq header-line-format (list fate-path-bar--breadcrumb))
-      (fate-path-bar--turn-on)
-      (should (equal header-line-format both))
-      (fate-path-bar-mode -1)
-      (should (equal header-line-format (list fate-path-bar--breadcrumb))))))
+  "The bar takes the breadcrumb in, whichever of the two comes first."
+  (let ((bar (list fate-path-bar--format))
+        (theirs (list fate-path-bar--breadcrumb-format)))
+    (cl-letf (((symbol-function 'lsp-bridge-breadcrumb--header-line)
+               (lambda () "I›\u200b Outer › \u200b inner ")))
+      (dolist (first '(ours theirs))
+        (fpb-test--with-file "a.el" ""
+          (setq-local lsp-bridge-breadcrumb-mode t)
+          (when (eq first 'ours) (fate-path-bar--turn-on))
+          (push (car theirs) header-line-format)
+          (if (eq first 'ours) (fate-path-bar--take-breadcrumb) (fate-path-bar--turn-on))
+          (should (equal header-line-format bar))
+          (should (equal (fpb-test--bar) "lab › a.el › Outer › inner"))
+          ;; Without lsp-bridge the mode of the buffer says where point is.
+          (setq lsp-bridge-breadcrumb-mode nil)
+          (should (equal (fpb-test--bar) "lab › a.el"))
+          (setq lsp-bridge-breadcrumb-mode t)
+          (fate-path-bar-mode -1)
+          (should (equal header-line-format theirs)))))))
+
+(ert-deftest fpb-test-names ()
+  "What is outside gives way first, and the innermost is cut at last."
+  (let* ((names '("Component" "handler" "toggle"))
+         (bar (lambda (names width)
+                (let ((text (substring-no-properties (fate-path-bar--names names width))))
+                  (should (<= (string-width text) width))
+                  text))))
+    (should (equal (funcall bar names 31) " › Component › handler › toggle"))
+    (should (equal (funcall bar names 30) " › … › handler › toggle"))
+    (should (equal (funcall bar names 22) " › … › toggle"))
+    (should (equal (funcall bar names 12) " › toggle"))
+    (should (equal (funcall bar names 8) " › togg…"))
+    (should (equal (funcall bar names 5) ""))
+    (should (equal (funcall bar '("…" "handler" "toggle") 22) " › … › toggle"))
+    (should (equal (funcall bar nil 5) ""))))
 
 ;;; test-fate-path-bar.el ends here

@@ -21,6 +21,7 @@
 
 (defvar doom-modeline-buffer-file-name-style)
 (declare-function doom-modeline-update-buffer-file-name "doom-modeline-segments")
+(declare-function lsp-bridge-breadcrumb--header-line "lsp-bridge-breadcrumb")
 (declare-function org-get-outline-path "org")
 (declare-function org-before-first-heading-p "org")
 (declare-function project-root "project")
@@ -29,7 +30,7 @@
   "What the bar is in `header-line-format'.")
 
 ;; What `lsp-bridge-breadcrumb-mode' puts into `header-line-format'.
-(defconst fate-path-bar--breadcrumb '(:eval (lsp-bridge-breadcrumb--header-line)))
+(defconst fate-path-bar--breadcrumb-format '(:eval (lsp-bridge-breadcrumb--header-line)))
 
 (defconst fate-path-bar--separator (propertize " › " 'face 'shadow))
 
@@ -38,6 +39,9 @@
 
 (defvar-local fate-path-bar--trail nil
   "Names of what point is in, from outside to inside.")
+
+(defvar-local fate-path-bar--breadcrumb nil
+  "Whether the breadcrumb of lsp-bridge would be in the header line.")
 
 (defvar-local fate-path-bar--trail-at nil
   "Where and of what state of the buffer `fate-path-bar--trail' is.")
@@ -79,9 +83,19 @@
                (list (substring-no-properties name))))))))
 
 (defun fate-path-bar--breadcrumb-p ()
-  "Return non-nil if the breadcrumb of lsp-bridge is in the bar."
-  (and (consp header-line-format)
-       (member fate-path-bar--breadcrumb header-line-format)))
+  "Return non-nil if what point is in comes from lsp-bridge."
+  (and fate-path-bar--breadcrumb (bound-and-true-p lsp-bridge-breadcrumb-mode)))
+
+(defun fate-path-bar--breadcrumb-parts ()
+  "Return the names in the breadcrumb of lsp-bridge, from outside to inside.
+Each is still a button that goes there."
+  (let ((parts (split-string (or (lsp-bridge-breadcrumb--header-line) "") "\u200b")))
+    ;; Before the first name is no more than a separator, or a sign that
+    ;; some are left out already.
+    (append (and (cdr parts) (string-search "…" (car parts)) '("…"))
+            (mapcar (lambda (part)
+                      (string-trim part nil "[ ›]+"))
+                    (cdr parts)))))
 
 (defun fate-path-bar--update ()
   "Find out anew what point is in, if it moved."
@@ -130,33 +144,49 @@ file say most.  In the end the project does, and then all."
                    (concat (propertize part 'face 'shadow) fate-path-bar--separator))
                  shown ""))))
 
+(defun fate-path-bar--names (names width)
+  "Return NAMES of what point is in for display in at most WIDTH columns.
+Those outside give way first, and in the end the innermost is cut."
+  (let* ((columns (lambda (names)
+                    (apply #'+ (mapcar (lambda (name) (+ 3 (string-width name))) names))))
+         (shown names))
+    (while (and (cdr shown) (> (funcall columns shown) width))
+      ;; The first one left out makes room for a sign that it is.
+      (setq shown (if (equal (car shown) "…")
+                      (if (cddr shown) (cons "…" (cddr shown)) (cdr shown))
+                    (cons "…" (cdr shown)))))
+    (when (> (funcall columns shown) width)
+      (setq shown (and (> width 6)
+                       (list (truncate-string-to-width (car (last shown)) (- width 3)
+                                                       nil nil "…")))))
+    (mapconcat (lambda (name) (concat fate-path-bar--separator name)) shown "")))
+
 (defun fate-path-bar--string ()
   "Return the bar of the selected window.
-Where that is too narrow for all, directories give way."
+Where that is too narrow for all, directories give way first, then the
+names of what is around the innermost thing point is in."
   (let ((file (fate-path-bar--file)))
     (unless (equal (car fate-path-bar--path) file)
       (setq fate-path-bar--path (fate-path-bar--make-path file)))
     (pcase-let* ((`(,_ ,directories ,name) fate-path-bar--path)
-                 (breadcrumb (and (fate-path-bar--breadcrumb-p)
-                                  (window-parameter
-                                   nil 'lsp-bridge-breadcrumb--last-header-line)))
-                 (trail (if (fate-path-bar--breadcrumb-p)
-                            ""
-                          (mapconcat (lambda (part) (concat fate-path-bar--separator part))
-                                     fate-path-bar--trail "")))
-                 (width (- (window-width) (string-width name) (string-width trail)
-                           (string-width (or breadcrumb "")) 1)))
+                 (width (- (window-width) (string-width name) 1))
+                 (names (fate-path-bar--names (if (fate-path-bar--breadcrumb-p)
+                                                  (fate-path-bar--breadcrumb-parts)
+                                                fate-path-bar--trail)
+                                              width)))
       (concat (propertize " " 'display '(space :align-to 0))
               ;; A header line treats % as a format character.
-              (string-replace "%" "%%" (concat (fate-path-bar--directories directories width)
-                                               name trail))))))
+              (string-replace "%" "%%"
+                              (concat (fate-path-bar--directories
+                                       directories (- width (string-width names)))
+                                      name names))))))
 
-(defun fate-path-bar--go-first ()
-  "Have the path precede the breadcrumb that lsp-bridge put into the bar."
-  (when (and (bound-and-true-p fate-path-bar-mode) (consp header-line-format))
-    (setq header-line-format
-          (cons fate-path-bar--format
-                (remove fate-path-bar--format header-line-format)))))
+(defun fate-path-bar--take-breadcrumb ()
+  "Show the breadcrumb of lsp-bridge as a part of the bar, not after it."
+  (when (and (bound-and-true-p fate-path-bar-mode) (consp header-line-format)
+             (member fate-path-bar--breadcrumb-format header-line-format))
+    (setq fate-path-bar--breadcrumb t
+          header-line-format (list fate-path-bar--format))))
 
 ;;;###autoload
 (define-minor-mode fate-path-bar-mode
@@ -164,15 +194,15 @@ Where that is too narrow for all, directories give way."
   :lighter nil
   (if fate-path-bar-mode
       (progn
-        (if (fate-path-bar--breadcrumb-p)
-            (fate-path-bar--go-first)
-          (setq header-line-format (list fate-path-bar--format)))
+        (fate-path-bar--take-breadcrumb)
+        (setq header-line-format (list fate-path-bar--format))
         (setq-local doom-modeline-buffer-file-name-style 'file-name)
         (unless fate-path-bar--timer
           (setq fate-path-bar--timer
                 (run-with-idle-timer 0.2 t #'fate-path-bar--update))))
-    (when (consp header-line-format)
-      (setq header-line-format (remove fate-path-bar--format header-line-format)))
+    (setq header-line-format (and (fate-path-bar--breadcrumb-p)
+                                  (list fate-path-bar--breadcrumb-format))
+          fate-path-bar--breadcrumb nil)
     (kill-local-variable 'doom-modeline-buffer-file-name-style))
   (when (fboundp 'doom-modeline-update-buffer-file-name)
     (doom-modeline-update-buffer-file-name)))
@@ -181,7 +211,7 @@ Where that is too narrow for all, directories give way."
   "Turn the bar on if this buffer has a place and no header line yet."
   (when-let* (;; The breadcrumb may have come first.
               ((or (not header-line-format)
-                   (equal header-line-format (list fate-path-bar--breadcrumb))))
+                   (equal header-line-format (list fate-path-bar--breadcrumb-format))))
               (file (fate-path-bar--file))
               ;; Messages of commits and reviews are no place to be.
               ((not (string-match-p "/\\.git/" file))))
@@ -192,8 +222,8 @@ Where that is too narrow for all, directories give way."
   fate-path-bar-mode fate-path-bar--turn-on
   :group 'convenience
   (if global-fate-path-bar-mode
-      (add-hook 'lsp-bridge-breadcrumb-mode-hook #'fate-path-bar--go-first)
-    (remove-hook 'lsp-bridge-breadcrumb-mode-hook #'fate-path-bar--go-first)))
+      (add-hook 'lsp-bridge-breadcrumb-mode-hook #'fate-path-bar--take-breadcrumb)
+    (remove-hook 'lsp-bridge-breadcrumb-mode-hook #'fate-path-bar--take-breadcrumb)))
 
 (provide 'fate-path-bar)
 ;;; fate-path-bar.el ends here

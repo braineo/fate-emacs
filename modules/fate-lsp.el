@@ -103,7 +103,9 @@
   (add-hook 'lsp-bridge-mode-hook #'flycheck-lsp-bridge-setup)
   (setq lsp-bridge-breadcrumb-separator (propertize "›" 'face 'shadow)
         ;; The face of the header line gives it its height
-        lsp-bridge-breadcrumb-bar-height 1)
+        lsp-bridge-breadcrumb-bar-height 1
+        ;; `fate-path-bar' shortens names where there is no room for them
+        lsp-bridge-breadcrumb-max-segment-length 60)
   (add-hook 'lsp-bridge-mode-hook #'lsp-bridge-breadcrumb-mode)
   :custom
   (acm-enable-tabnine nil)
