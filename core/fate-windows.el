@@ -84,6 +84,8 @@
          ("C-M-`" . popper-toggle-type))
   :custom
   (popper-display-control nil)
+  ;; The mode line says so after the number of the window, see fate-ui.el
+  (popper-mode-line "")
   (popper-reference-buffers '("\\*Messages\\*"
                               "\\*Warnings\\*"
                               "*Compile-Log*"

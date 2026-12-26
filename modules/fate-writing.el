@@ -172,6 +172,17 @@ its popup past the first lines."
 
 (use-package ox-pandoc :defer t)
 
+(use-package org-agenda
+  :ensure nil
+  :defer t
+  :custom
+  ;; Lines rather than rows of dots and dashes
+  (org-agenda-time-grid '((daily today require-timed)
+                          (800 1000 1200 1400 1600 1800 2000)
+                          "" "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄"))
+  (org-agenda-current-time-string "now ────────────────────")
+  (org-agenda-block-separator ?─))
+
 (use-package org-capture
   :ensure nil
   :bind

@@ -720,12 +720,16 @@ a row, it does to the initiative the outline now shows."
   (fate/portfolio-redraw)
   (force-mode-line-update))
 
+(defface fate-portfolio-tab '((t :inherit bold :inverse-video t))
+  "The tab a portfolio panel shows."
+  :group 'org)
+
 (defun fate/portfolio--tabs ()
   "The tabs of this panel, for its header line; a click switches."
   (mapconcat
    (pcase-lambda (`(,tab . ,label))
      (if (eq tab fate-portfolio--tab)
-         (propertize (concat " " label " ") 'face '(:inherit bold :inverse-video t))
+         (propertize (concat " " label " ") 'face 'fate-portfolio-tab)
        (propertize (concat " " label " ")
                    'face 'shadow 'mouse-face 'highlight
                    'help-echo "mouse-1 or TAB: show this tab"
