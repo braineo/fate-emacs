@@ -192,15 +192,19 @@
 
     ;; Prose and dates
     (fg-heading-1 blue-cooler)
-    (fg-heading-2 magenta)
+    (fg-heading-0 fg-main)
+    (fg-heading-2 magenta-cooler)
     (fg-heading-3 cyan-faint)
-    (fg-heading-4 magenta-cooler)
-    (fg-heading-5 green-faint)
+    (fg-heading-4 green-faint)
+    (fg-heading-5 fg-dim)
     (fg-prose-code cyan)
-    (fg-prose-verbatim magenta)
+    (fg-prose-verbatim green-faint)
     (prose-table fg-main)
-    (prose-todo blue-cooler)
-    (prose-done green)
+    ;; Pink is for what is open, as is a file not saved; no heading is pink.
+    (prose-todo magenta)
+    (prose-done green-faint)
+    (prose-tag fg-dim)
+    (date-common slate)
     (date-deadline red-cooler)
     (date-scheduled blue-cooler)
     (date-scheduled-subtle fg-dim)
@@ -285,6 +289,16 @@ OWN goes first, then `fate-themes--shared'; Modus Vivendi has the rest."
     `(org-habit-ready-future-face ((,c :background ,bg-green-subtle :foreground ,fg-main)))
     `(org-habit-overdue-face ((,c :background ,bg-red-intense :foreground ,fg-main)))
     `(org-habit-alert-future-face ((,c :background ,bg-yellow-subtle :foreground ,fg-main)))
+
+    ;; Org: what is open stands out, what is done steps back
+    `(org-todo ((,c :inherit bold :background ,bg-magenta-subtle :foreground ,prose-todo
+                    :box (:line-width (4 . -1) :color ,bg-magenta-subtle))))
+    `(org-headline-done ((,c :weight normal :foreground ,fg-dim)))
+    `(org-agenda-done ((,c :foreground ,fg-dim)))
+    `(org-tag ((,c :weight normal :foreground ,prose-tag)))
+    `(org-checkbox ((,c :inherit (bold modus-themes-fixed-pitch) :foreground ,blue-cooler)))
+    `(org-checkbox-statistics-todo ((,c :weight normal :foreground ,fg-dim)))
+    `(org-checkbox-statistics-done ((,c :weight normal :foreground ,fg-dim)))
 
     ;; Marks under text
     `(jinx-misspelled ((,c :underline (:style dots :color ,underline-spell))))

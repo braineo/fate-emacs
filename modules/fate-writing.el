@@ -165,7 +165,11 @@ its popup past the first lines."
                               (shell . t)
                               (js . t)
                               (python . t)))
-  (org-replace-disputed-keys t))
+  (org-replace-disputed-keys t)
+  (org-hide-leading-stars t)
+  (org-ellipsis " …")
+  ;; The first priority alone calls for attention
+  (org-priority-faces '((?A . error) (?B . shadow) (?C . shadow))))
 
 (use-package etaf-org
   :commands (etaf-org-open etaf-org-preview))
