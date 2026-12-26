@@ -39,10 +39,11 @@
                      (symbol :tag "Repository class"))))
 
 (defcustom fate/theme
-  'doom-one
-  "One of the doom themes"
+  'fate-ink
+  "Theme to load: `fate-ink', `fate-slate', a Modus theme or a doom theme.
+Nil means `fate-ink'."
   :group 'fate
-  :type '(symbol))
+  :type '(choice (const nil) symbol))
 
 (provide 'fate-custom)
 ;;; fate-custom.el ends here

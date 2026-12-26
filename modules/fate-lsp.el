@@ -36,6 +36,51 @@
   (select-window (display-buffer lsp-bridge-ref-buffer))
   (goto-char (point-min)))
 
+(defun fate/acm-icon-face (kind)
+  "Return the face whose colour the completion icon of KIND takes."
+  (pcase kind
+    ((or "method" "function" "fun" "constructor" "ctor" "macro" "special form")
+     'font-lock-function-name-face)
+    ((or "class" "interface" "i/f" "struct" "enum" "module" "mod" "namespace"
+         "package" "typedef" "type-parameter" "typeparameter" "prototype")
+     'font-lock-type-face)
+    ((or "variable" "var" "field" "property" "prop" "param" "member" "instance")
+     'font-lock-variable-name-face)
+    ((or "keyword" "k/w" "key" "operator" "op") 'font-lock-keyword-face)
+    ((or "constant" "const" "value" "unit" "number" "enum-member" "enummember")
+     'font-lock-constant-face)
+    ((or "text" "string" "snippet" "yas-snippet" "template" "sn")
+     'font-lock-string-face)
+    (_ 'shadow)))
+
+(defun fate/acm-follow-theme ()
+  "Let the theme say what the completion popup and its icons look like."
+  (dolist (icon acm-icon-alist)
+    (setcdr icon (list (nth 1 icon) (nth 2 icon)
+                       (fate/acm-icon-face (car icon)))))
+  (define-advice acm-frame-init-colors (:around (init &rest args) follow-theme)
+    "Mix colors as INIT does with ARGS only for a theme that has none."
+    (if (seq-some (lambda (theme)
+                    (assq theme (get 'acm-frame-select-face 'theme-face)))
+                  custom-enabled-themes)
+        (dolist (face '(acm-frame-default-face acm-frame-select-face))
+          ;; Undo what was mixed for the theme before.
+          (set-face-attribute face nil
+                              :foreground 'unspecified :background 'unspecified)
+          (face-spec-recalc face nil)
+          (dolist (frame (frame-list))
+            (face-spec-recalc face frame)))
+      (apply init args)))
+  (acm-frame-init-colors t)
+  ;; Icons are kept as they were first drawn.
+  (add-hook 'enable-theme-functions #'fate/acm-forget-icons))
+
+(defun fate/acm-forget-icons (&rest _)
+  "Have the completion icons drawn anew, in the colours of the theme."
+  (clrhash acm-icon-cache)
+  (clrhash lsp-bridge-breadcrumb--icon-cache)
+  (setq lsp-bridge-breadcrumb--bar-img nil))
+
 (use-package lsp-bridge
   :vc (:url "https://github.com/manateelazycat/lsp-bridge")
   ;; Load after 1s idle, off the startup path.  Buffers opened before then
@@ -53,6 +98,7 @@
   (add-to-list
     'lsp-bridge-single-lang-server-extension-list
     '(("less") . "vscode-css-language-server"))
+  (fate/acm-follow-theme)
   (nconc acm-backend-capf-mode-list '(forge-post-mode))
   (add-hook 'lsp-bridge-mode-hook #'flycheck-lsp-bridge-setup)
   (add-hook 'lsp-bridge-mode-hook #'lsp-bridge-breadcrumb-mode)

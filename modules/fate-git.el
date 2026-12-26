@@ -135,7 +135,11 @@
    (dired-mode . diff-hl-dired-mode))
   :custom
   (diff-hl-update-async t)
+  (diff-hl-draw-borders nil)
+  (diff-hl-fringe-bmp-function (lambda (&rest _) 'fate-diff-hl-bar))
   :config
+  (when (fboundp 'define-fringe-bitmap)
+    (define-fringe-bitmap 'fate-diff-hl-bar [#b1111] 1 4 '(center repeated)))
   (unless (display-graphic-p)
     ;; There's no fringe when Emacs is running in the console
     (diff-hl-margin-mode 1)))
