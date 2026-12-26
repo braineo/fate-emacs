@@ -82,10 +82,10 @@
                               preprocessor property string type variable
                               err warning info fg-link cursor fg-line-number-inactive
                               fg-term-black-bright red green yellow blue magenta cyan))
-        (dolist (behind (append '(bg-main bg-dim bg-hl-line)
+        (dolist (behind (append '(bg-main bg-dim bg-hl-line bg-bar)
                                 (unless (memq text '(fg-line-number-inactive
                                                      fg-term-black-bright))
-                                  '(bg-bar bg-region bg-completion bg-added bg-removed bg-changed
+                                  '(bg-region bg-completion bg-added bg-removed bg-changed
                                               bg-added-refine bg-removed-refine))))
           (let ((ratio (modus-themes-contrast (funcall color text) (funcall color behind))))
             (should (equal (list theme text behind (>= ratio 7))
