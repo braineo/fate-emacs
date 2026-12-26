@@ -553,8 +553,10 @@ a forge: requests end up in `frv-test--requests'."
                     (accept-process-output nil 0.1)))
                 (should (magit-commit-p later))
                 (setq head later)))
-            ;; The branch is not the pull-request's until Forge says so.
-            (cl-letf (((symbol-function 'y-or-n-p) #'ignore))
+            ;; The branch is not the pull-request's until Forge says so;
+            ;; nor is it checked out here when that would lose something.
+            (cl-letf (((symbol-function 'y-or-n-p) #'ignore)
+                      ((symbol-function 'fate/review--checkout-safe-p) #'ignore))
               (should-not (fate/review--worktree pullreq)))
             (funcall git clone "config" "branch.topic.pullRequest" "7")
             (should (equal (file-truename (fate/review--worktree pullreq))
@@ -1699,3 +1701,151 @@ fontified once."
                                 (string-trim-right (funcall text first))))
         (should (string-match-p "\\`  +not fit in a column\\'"
                                 (string-trim-right (funcall text second))))))))
+
+(ert-deftest frv-test-checkout-and-worktree-place ()
+  "RET checks out here when nothing is lost, else in .worktree/, unseen."
+  (skip-unless frv-test--usable)
+  (let* ((dir (file-name-as-directory
+               (file-truename (make-temp-file "frv-place" t))))
+         (default-directory dir)
+         (process-environment
+          (append '("GIT_AUTHOR_NAME=t" "GIT_AUTHOR_EMAIL=t@t"
+                    "GIT_COMMITTER_NAME=t" "GIT_COMMITTER_EMAIL=t@t")
+                  process-environment)))
+    (unwind-protect
+        (progn
+          (call-process "git" nil nil nil "init" "-q" "-b" "main")
+          (write-region "a\n" nil "f.txt")
+          (call-process "git" nil nil nil "add" ".")
+          (call-process "git" nil nil nil "commit" "-qm" "one")
+          (should (fate/review--checkout-safe-p))
+          (write-region "b\n" nil "f.txt")
+          (should-not (fate/review--checkout-safe-p))
+          (call-process "git" nil nil nil "checkout" "-q" "f.txt")
+          ;; Detached on a commit no ref has would leave it dangling.
+          (call-process "git" nil nil nil "checkout" "-q" "--detach")
+          (should (fate/review--checkout-safe-p))
+          (call-process "git" nil nil nil "commit" "-q" "--allow-empty" "-m" "x")
+          (should-not (fate/review--checkout-safe-p))
+          (call-process "git" nil nil nil "checkout" "-q" "main")
+          (write-region "# mine" nil ".git/info/exclude")
+          (let ((pullreq (forge-pullreq :id "P" :number 7 :head-ref "fix/it")))
+            (should (equal (fate/review--worktree-directory pullreq)
+                           (expand-file-name ".worktree/7-fix-it" dir)))
+            (fate/review--worktree-directory pullreq)
+            (should (equal (with-temp-buffer
+                             (insert-file-contents ".git/info/exclude")
+                             (buffer-string))
+                           "# mine\n/.worktree/\n"))
+            (make-directory ".worktree/7-fix-it" t)
+            (write-region "x" nil ".worktree/7-fix-it/y")
+            (should-not (magit-git-string "status" "--porcelain"))))
+      (delete-directory dir t))))
+
+(ert-deftest frv-test-local-review ()
+  "Local changes, committed or not, are reviewed and handed to an agent."
+  (skip-unless frv-test--usable)
+  (let* ((root (file-name-as-directory
+                (file-truename (make-temp-file "frv-local" t))))
+         (origin (concat root "origin/"))
+         (dir (concat root "clone/"))
+         (default-directory root)
+         (process-environment
+          (append '("GIT_AUTHOR_NAME=t" "GIT_AUTHOR_EMAIL=t@t"
+                    "GIT_COMMITTER_NAME=t" "GIT_COMMITTER_EMAIL=t@t")
+                  process-environment))
+         (magit-display-buffer-function #'display-buffer)
+         (forge-database-file (concat root "forge.sqlite"))
+         (prompts nil)
+         (fate/review-agent (lambda (prompt) (push (cons default-directory prompt)
+                                                   prompts)))
+         review)
+    (unwind-protect
+        (progn
+          (make-directory origin)
+          (let ((default-directory origin))
+            (call-process "git" nil nil nil "init" "-q" "-b" "main")
+            (write-region "one\ntwo\n" nil "a.txt")
+            (call-process "git" nil nil nil "add" ".")
+            (call-process "git" nil nil nil "commit" "-qm" "one"))
+          (call-process "git" nil nil nil "clone" "-q" origin dir)
+          (let ((default-directory dir))
+            (write-region "one\nTWO\n" nil "a.txt")
+            (call-process "git" nil nil nil "commit" "-qam" "unpushed")
+            (write-region "staged\n" nil "s.txt")
+            (call-process "git" nil nil nil "add" "s.txt")
+            (write-region "one\nTWO\nthree\n" nil "a.txt")
+            (write-region "new\n" nil "u.txt")
+            (let ((index (magit-git-string "write-tree")))
+              (setq review (fate/review-local "origin/main"))
+              (set-buffer review)
+              (while fate-review--pending
+                (fate/review--render-pending review))
+              ;; The index is as it was.
+              (should (equal (magit-git-string "write-tree") index)))
+            (should (equal (mapcar (##plist-get % :path) fate-review--files)
+                           '("a.txt" "s.txt" "u.txt")))
+            (should (string-match-p "local 1 commit and"
+                                    (fate/review--tab-line)))
+            (should (string-match-p "main → origin/main" (fate/review--tab-line)))
+            (should-not (string-match-p "thread" (fate/review--header-line)))
+            ;; The same tree is the same commit.
+            (should (equal (oref forge-buffer-topic head-rev)
+                           (fate/review--snapshot)))
+            ;; A comment is written in a plain buffer, and kept as a draft.
+            (frv-test--goto "three" t)
+            (fate/review-comment)
+            (with-current-buffer (seq-find (##buffer-local-value
+                                             'fate-review-note-mode %)
+                                           (buffer-list))
+              (insert "count to four")
+              (fate/review-note-done))
+            (set-buffer review)
+            (should (string-match-p "✎ 1 for the agent" (fate/review--header-line)))
+            (should (string-match-p "count to four" (buffer-string)))
+            ;; RET is the working tree itself.
+            (frv-test--goto "three" t)
+            (save-window-excursion
+              (fate/review-visit)
+              (should (equal buffer-file-name (expand-file-name "a.txt" dir)))
+              (should (= (line-number-at-pos) 3))
+              (kill-buffer))
+            ;; Handed to the agent, the draft is done with.
+            (goto-char (point-min))
+            (search-forward "count to four")
+            (fate/review-send-to-agent)
+            (pcase-let ((`(,where . ,prompt) (car prompts)))
+              (should (equal where dir))
+              (should (string-match-p "since origin/main" prompt))
+              (should (string-match-p "## a.txt:3\n```\nthree\n```\n.*: count to four"
+                                      prompt)))
+            (should-not (plist-get fate-review--store :drafts))
+            (should-not (string-match-p "count to four" (buffer-string)))
+            ;; g takes the working tree as it is now.
+            (write-region "one\nTWO\nthree\nfour\n" nil "a.txt")
+            (fate/review-refresh)
+            (should (string-match-p "four" (buffer-string)))
+            ;; And so does coming back to it, edited meanwhile or not.
+            (write-region "one\nTWO\nthree\nfive\n" nil "a.txt")
+            (set-window-buffer (selected-window) review)
+            (fate/review--catch-up (selected-window))
+            (should (string-match-p "five" (buffer-string)))
+            (let ((tick (buffer-modified-tick)))
+              (fate/review--catch-up (selected-window))
+              (should (= tick (buffer-modified-tick))))))
+      (when (buffer-live-p review) (kill-buffer review))
+      (delete-directory root t))))
+
+(ert-deftest frv-test-one-sided-layout ()
+  "A file only on one side takes the whole width, on that side."
+  (skip-unless frv-test--usable)
+  (pcase-let ((`((,added ,row)) (fate/review--lay-out
+                                '((nil (nil 0 t nil "abc" nil))) 100 'new))
+              (`((,removed ,_)) (fate/review--lay-out
+                                 '((nil (0 nil t "abc" nil nil))) 100 'old)))
+    (should (equal row '(nil . 1)))
+    (should (string-prefix-p "     1 abc" added))
+    (should (get-text-property 0 'fate-review-right added))
+    (should (string-prefix-p "     1 abc" removed))
+    (should-not (text-property-any 0 (length removed) 'fate-review-right t
+                                   removed))))
