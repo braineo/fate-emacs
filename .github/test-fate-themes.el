@@ -85,7 +85,7 @@
         (dolist (behind (append '(bg-main bg-dim bg-hl-line)
                                 (unless (memq text '(fg-line-number-inactive
                                                      fg-term-black-bright))
-                                  '(bg-region bg-completion bg-added bg-removed bg-changed
+                                  '(bg-bar bg-region bg-completion bg-added bg-removed bg-changed
                                               bg-added-refine bg-removed-refine))))
           (let ((ratio (modus-themes-contrast (funcall color text) (funcall color behind))))
             (should (equal (list theme text behind (>= ratio 7))
@@ -97,7 +97,6 @@
   (dolist (theme fth-test--themes)
     (let ((specs (fth-test--specs theme)))
       (should-not (fth-test--attribute specs 'font-lock-type-face :inherit))
-      (should (equal (fth-test--attribute specs 'mode-line :background)
-                     (fth-test--attribute specs 'default :background))))))
+      (should-not (plist-get (gethash 'mode-line specs) :box)))))
 
 ;;; test-fate-themes.el ends here
