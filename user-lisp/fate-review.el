@@ -2607,6 +2607,7 @@ Edits made meanwhile, in Emacs or by an agent, are shown without g."
           (oset forge-buffer-topic head-rev head)
           (fate/review--refresh))))))
 
+;;;###autoload
 (defun fate/review-local (base)
   "Review the changes of the working tree since BASE, committed or not.
 BASE is the upstream of the branch, so what is not pushed yet is
