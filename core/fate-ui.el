@@ -42,8 +42,8 @@
 
 ;; A line between windows side by side, wide enough to be seen and dragged.
 ;; Of windows on top of each other the bars show where one ends.
-(setopt window-divider-default-places t
-        window-divider-default-bottom-width (if fate-ui--doom-theme 1 0)
+(setopt window-divider-default-places (if fate-ui--doom-theme t 'right-only)
+        window-divider-default-bottom-width 1
         window-divider-default-right-width (if fate-ui--doom-theme 1 3)
         window-combination-resize t)
 (window-divider-mode)
