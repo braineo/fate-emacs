@@ -83,6 +83,30 @@
     (should (equal (fate-path-bar--directories nil 20) ""))
     (should (equal (substring-no-properties (fate-path-bar--directories '("app") 3)) ""))))
 
+(ert-deftest fpb-test-buttons ()
+  "Each directory in the bar is a button that lists its own files."
+  (fpb-test--with-file "src/deep/a.el" ""
+    (let ((of (lambda (file)
+                (mapcar (lambda (name)
+                          (file-relative-name
+                           (get-text-property 0 'fate-path-bar-directory name) dir))
+                        (nth 1 (fate-path-bar--make-path file))))))
+      (should (equal (funcall of file) '("lab/" "lab/src/" "lab/src/deep/")))
+      ;; A directory, as in Dired
+      (should (equal (funcall of (file-name-directory file)) '("lab/" "lab/src/"))))
+    (let* ((bar (fate-path-bar--string))
+           (at (string-search "src" bar))
+           asked)
+      (cl-letf (((symbol-function 'find-file)
+                 (lambda () (interactive) (setq asked default-directory))))
+        (fate-path-bar-find-file
+         `(mouse-1 (,(selected-window) header-line (0 . 0) 0 (,bar . ,at))))
+        (should (equal asked (file-name-concat dir "lab/src/")))
+        (setq asked nil)
+        (fate-path-bar-find-file
+         `(mouse-1 (,(selected-window) header-line (0 . 0) 0 (,bar . ,(string-search "a.el" bar)))))
+        (should-not asked)))))
+
 (ert-deftest fpb-test-turn-on ()
   "Files and directories get the bar, other buffers and header lines do not."
   (fpb-test--with-file "a.org" ""

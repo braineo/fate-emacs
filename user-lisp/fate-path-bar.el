@@ -10,7 +10,8 @@
 ;; text scrolls below it.
 ;;
 ;; What is in the file comes from the breadcrumb of lsp-bridge where there is
-;; one, else from the headings of Org and Markdown or from the mode.  A buffer
+;; one, else from the headings of Org and Markdown or from the mode.  A click
+;; on a directory lists the files in it, to visit one.  A buffer
 ;; with a header line of its own keeps that.  The mode line, with the path
 ;; gone from it, has room for how the buffer stands.
 
@@ -109,6 +110,36 @@ Each is still a button that goes there."
             (setq fate-path-bar--trail trail)
             (force-mode-line-update)))))))
 
+(defun fate-path-bar-find-file (event)
+  "Visit a file from the directory in the bar that EVENT clicked on."
+  (interactive "e")
+  (pcase-let* ((start (event-start event))
+               (`(,string . ,at) (posn-string start)))
+    (when-let* ((directory (and string (get-text-property at 'fate-path-bar-directory string))))
+      (select-window (posn-window start))
+      (let ((default-directory directory)
+            ;; A click would have the dialog of the system ask.
+            (use-file-dialog nil))
+        (call-interactively #'find-file)))))
+
+(defvar-keymap fate-path-bar-directory-map
+  :doc "Keymap of a directory in the bar."
+  "<header-line> <mouse-1>" #'fate-path-bar-find-file)
+
+(defun fate-path-bar--make-buttons (names file)
+  "Return NAMES of the directories down to FILE as buttons."
+  (let ((directory file))
+    (nreverse
+     (mapcar (lambda (name)
+               (setq directory (file-name-directory (directory-file-name directory)))
+               (propertize name
+                           'fate-path-bar-directory directory
+                           'mouse-face 'highlight
+                           'help-echo (concat (abbreviate-file-name directory)
+                                              "\nmouse-1: List files")
+                           'local-map fate-path-bar-directory-map))
+             (reverse names)))))
+
 (defun fate-path-bar--make-path (file)
   "Return FILE, the directories to it from its project on, and its name."
   (let* ((root (and-let* (((not (file-remote-p file)))
@@ -119,7 +150,7 @@ Each is still a button that goes there."
                  (abbreviate-file-name file)))
          (parts (or (split-string path "/" t) '("/"))))
     (list file
-          (butlast parts)
+          (fate-path-bar--make-buttons (butlast parts) file)
           (propertize (car (last parts)) 'help-echo (abbreviate-file-name file)))))
 
 (defun fate-path-bar--directories (directories width)
