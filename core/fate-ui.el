@@ -255,7 +255,28 @@
   ;; The number of the window is what changes color with the state.
   (define-advice doom-modeline-buffer-file-state-icon (:filter-args (args) quiet)
     "Show the lock and the like in no color of a warning."
-    (append (butlast args) '(shadow))))
+    (append (butlast args) '(shadow)))
+  (define-advice doom-modeline-update-flycheck (:after (&rest _) quiet)
+    "Have a color only for the kinds of diagnostics there are."
+    (when doom-modeline--flycheck
+      (let ((text (copy-sequence doom-modeline--flycheck)))
+        (pcase-dolist (`(,kind . ,count) (doom-modeline--flycheck-count-errors))
+          (when (zerop count)
+            (let ((face (pcase kind
+                          ('error 'doom-modeline-urgent)
+                          ('warning 'doom-modeline-warning)
+                          ('info 'doom-modeline-info)))
+                  (pos 0))
+              (while (< pos (length text))
+                (let ((next (next-single-property-change pos 'face text (length text)))
+                      (value (get-text-property pos 'face text)))
+                  (put-text-property pos next 'face
+                                     (if (consp value)
+                                         (cl-subst 'shadow face value)
+                                       (if (eq value face) 'shadow value))
+                                     text)
+                  (setq pos next))))))
+        (setq doom-modeline--flycheck text)))))
 
 (defface fate-logo-name '((t :inherit shadow :height 1.3))
   "The name below the logo.")
@@ -329,14 +350,28 @@ Three blades turn around a point."
           (when-let* ((window (get-buffer-window)))
             (set-window-point window (point)))))))
 
+  (defun fate/dashboard-line ()
+    "Return where the item at point is, for `hl-line-range-function'."
+    (save-excursion
+      (let ((end (pos-eol)))
+        (back-to-indentation)
+        (if (get-char-property (point) 'button)
+            (cons (max (pos-bol) (1- (point))) end)
+          (cons end end)))))
+
+  (add-hook 'dashboard-mode-hook
+            (lambda ()
+              (setq-local hl-line-range-function #'fate/dashboard-line)))
+
   (advice-add 'dashboard-insert-startupify-lists :after #'fate/dashboard-goto-first)
   (add-hook 'dashboard-after-initialize-hook #'fate/dashboard-goto-first)
 
   (setq dashboard-startupify-list '(fate/dashboard-insert-logo
                                     dashboard-insert-navigator
                                     dashboard-insert-newline
-                                    dashboard-insert-init-info
                                     dashboard-insert-items
+                                    dashboard-insert-newline
+                                    dashboard-insert-init-info
                                     dashboard-insert-newline
                                     dashboard-insert-footer)
 
