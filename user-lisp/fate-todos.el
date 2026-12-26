@@ -772,7 +772,14 @@ green \"+\" (a display-only `line-prefix', so grep-mode parsing and
     (erase-buffer)
     (setq default-directory root fate-todos--list-root root
           fate-todos--list-stale nil)
-    (insert (format "-*- TODOs in %s (%d) -*-\n" root (fate/todos--state-count st)))
+    (setq header-line-format
+          (string-replace
+           "%" "%%"
+           (concat " " (propertize "TODOs" 'face 'bold)
+                   (propertize " · " 'face 'shadow) (abbreviate-file-name root)
+                   (propertize " · " 'face 'shadow)
+                   (number-to-string (fate/todos--state-count st)))))
+    (insert "\n")
     (insert (fate/todos--list-text st))
     (goto-char (point-min))
     (forward-line (1- line))))
