@@ -11,18 +11,24 @@
 ;;
 ;; What is in the file comes from the breadcrumb of lsp-bridge where there is
 ;; one, else from the headings of Org and Markdown or from the mode.  A click
-;; on a directory lists the files in it, to visit one.  A buffer
-;; with a header line of its own keeps that.  The mode line, with the path
-;; gone from it, has room for how the buffer stands.
+;; on a directory lists the files in it, to visit one; a click on a name of the
+;; breadcrumb goes there.  A buffer with a header line of its own keeps that.
+;; The mode line, with the path gone from it, has room for how the buffer
+;; stands.
 
 ;;; Code:
 
+(require 'cl-lib)
+(require 'map)
 (require 'seq)
 (require 'subr-x)
 
 (defvar doom-modeline-buffer-file-name-style)
 (declare-function doom-modeline-update-buffer-file-name "doom-modeline-segments")
+(defvar lsp-bridge-breadcrumb--last-response)
 (declare-function lsp-bridge-breadcrumb--header-line "lsp-bridge-breadcrumb")
+(declare-function lsp-bridge-breadcrumb--icon "lsp-bridge-breadcrumb")
+(declare-function acm-backend-lsp-position-to-point "acm-backend-lsp")
 (declare-function org-get-outline-path "org")
 (declare-function org-before-first-heading-p "org")
 (declare-function project-root "project")
@@ -40,9 +46,6 @@
 
 (defvar-local fate-path-bar--trail nil
   "Names of what point is in, from outside to inside.")
-
-(defvar-local fate-path-bar--breadcrumb nil
-  "Whether the breadcrumb of lsp-bridge would be in the header line.")
 
 (defvar-local fate-path-bar--trail-at nil
   "Where and of what state of the buffer `fate-path-bar--trail' is.")
@@ -83,20 +86,35 @@
              (and-let* ((name (add-log-current-defun)))
                (list (substring-no-properties name))))))))
 
+(defun fate-path-bar--button (text help command)
+  "Return TEXT with HELP that calls COMMAND in its window when clicked on."
+  (propertize
+   text 'mouse-face 'highlight 'help-echo help
+   'local-map (define-keymap "<header-line> <mouse-1>"
+                (lambda (event)
+                  (interactive "e")
+                  (select-window (posn-window (event-start event)))
+                  (funcall command)))))
+
 (defun fate-path-bar--breadcrumb-p ()
   "Return non-nil if what point is in comes from lsp-bridge."
-  (and fate-path-bar--breadcrumb (bound-and-true-p lsp-bridge-breadcrumb-mode)))
+  (bound-and-true-p lsp-bridge-breadcrumb-mode))
 
-(defun fate-path-bar--breadcrumb-parts ()
-  "Return the names in the breadcrumb of lsp-bridge, from outside to inside.
-Each is still a button that goes there."
-  (let ((parts (split-string (or (lsp-bridge-breadcrumb--header-line) "") "\u200b")))
-    ;; Before the first name is no more than a separator, or a sign that
-    ;; some are left out already.
-    (append (and (cdr parts) (string-search "…" (car parts)) '("…"))
-            (mapcar (lambda (part)
-                      (string-trim part nil "[ ›]+"))
-                    (cdr parts)))))
+(defun fate-path-bar--breadcrumb ()
+  "Return the names in the breadcrumb of lsp-bridge, from outside to inside."
+  ;; Called for it to ask the server anew once point has moved.
+  (lsp-bridge-breadcrumb--header-line)
+  (let ((active (mode-line-window-selected-p)))
+    (mapcar
+     (pcase-lambda ((map :name :kind :pos))
+       (concat
+        (string-trim-left (lsp-bridge-breadcrumb--icon kind active))
+        (fate-path-bar--button
+         (if active name
+           (propertize name 'face `(:foreground ,(face-foreground 'mode-line-inactive nil t))))
+         (concat name "\nmouse-1: Go to definition")
+         (lambda () (goto-char (acm-backend-lsp-position-to-point pos))))))
+     lsp-bridge-breadcrumb--last-response)))
 
 (defun fate-path-bar--update ()
   "Find out anew what point is in, if it moved."
@@ -110,35 +128,23 @@ Each is still a button that goes there."
             (setq fate-path-bar--trail trail)
             (force-mode-line-update)))))))
 
-(defun fate-path-bar-find-file (event)
-  "Visit a file from the directory in the bar that EVENT clicked on."
-  (interactive "e")
-  (pcase-let* ((start (event-start event))
-               (`(,string . ,at) (posn-string start)))
-    (when-let* ((directory (and string (get-text-property at 'fate-path-bar-directory string))))
-      (select-window (posn-window start))
-      (let ((default-directory directory)
-            ;; A click would have the dialog of the system ask.
-            (use-file-dialog nil))
-        (call-interactively #'find-file)))))
-
-(defvar-keymap fate-path-bar-directory-map
-  :doc "Keymap of a directory in the bar."
-  "<header-line> <mouse-1>" #'fate-path-bar-find-file)
+(defun fate-path-bar--find-file (directory)
+  "Visit a file from DIRECTORY."
+  (let ((default-directory directory)
+        ;; A click would have the dialog of the system ask.
+        (use-file-dialog nil))
+    (call-interactively #'find-file)))
 
 (defun fate-path-bar--make-buttons (names file)
   "Return NAMES of the directories down to FILE as buttons."
-  (let ((directory file))
-    (nreverse
-     (mapcar (lambda (name)
-               (setq directory (file-name-directory (directory-file-name directory)))
-               (propertize name
-                           'fate-path-bar-directory directory
-                           'mouse-face 'highlight
-                           'help-echo (concat (abbreviate-file-name directory)
-                                              "\nmouse-1: List files")
-                           'local-map fate-path-bar-directory-map))
-             (reverse names)))))
+  (nreverse
+   (mapcar (lambda (name)
+             (let ((directory (file-name-parent-directory file)))
+               (setq file directory)
+               (fate-path-bar--button
+                name (concat (abbreviate-file-name directory) "\nmouse-1: List files")
+                (lambda () (fate-path-bar--find-file directory)))))
+           (reverse names))))
 
 (defun fate-path-bar--make-path (file)
   "Return FILE, the directories to it from its project on, and its name."
@@ -153,44 +159,38 @@ Each is still a button that goes there."
           (fate-path-bar--make-buttons (butlast parts) file)
           (propertize (car (last parts)) 'help-echo (abbreviate-file-name file)))))
 
+(defun fate-path-bar--fit (width candidates)
+  "Return the first of CANDIDATES that fits WIDTH, separators included.
+Each is a list of names."
+  (seq-find (lambda (names)
+              (<= (apply #'+ (mapcar (lambda (name) (+ 3 (string-width name))) names))
+                  width))
+            candidates))
+
 (defun fate-path-bar--directories (directories width)
   "Return DIRECTORIES for display in at most WIDTH columns.
 Those in the middle give way first: the project and what is next to the
 file say most.  In the end the project does, and then all."
-  (let* ((columns (lambda (parts)
-                    (apply #'+ (mapcar (lambda (part) (+ 3 (string-width part))) parts))))
-         (shown (if (<= (funcall columns directories) width)
-                    directories
-                  (let ((head (list (car directories) "…"))
-                        (tail (cddr directories)))
-                    (while (and tail (> (funcall columns (append head tail)) width))
-                      (pop tail))
-                    (unless tail
-                      (setq head (list "…")
-                            tail (last directories)))
-                    (append head tail)))))
-    (if (> (funcall columns shown) width)
-        ""
-      (mapconcat (lambda (part)
-                   (concat (propertize part 'face 'shadow) fate-path-bar--separator))
-                 shown ""))))
+  (mapconcat
+   (lambda (name) (concat (propertize name 'face 'shadow) fate-path-bar--separator))
+   (fate-path-bar--fit
+    width `(,directories
+            ,@(cl-loop for tail on (cddr directories)
+                       collect `(,(car directories) "…" ,@tail))
+            ("…" ,@(last directories))))))
 
 (defun fate-path-bar--names (names width)
   "Return NAMES of what point is in for display in at most WIDTH columns.
 Those outside give way first, and in the end the innermost is cut."
-  (let* ((columns (lambda (names)
-                    (apply #'+ (mapcar (lambda (name) (+ 3 (string-width name))) names))))
-         (shown names))
-    (while (and (cdr shown) (> (funcall columns shown) width))
-      ;; The first one left out makes room for a sign that it is.
-      (setq shown (if (equal (car shown) "…")
-                      (if (cddr shown) (cons "…" (cddr shown)) (cdr shown))
-                    (cons "…" (cdr shown)))))
-    (when (> (funcall columns shown) width)
-      (setq shown (and (> width 6)
-                       (list (truncate-string-to-width (car (last shown)) (- width 3)
-                                                       nil nil "…")))))
-    (mapconcat (lambda (name) (concat fate-path-bar--separator name)) shown "")))
+  (mapconcat
+   (lambda (name) (concat fate-path-bar--separator name))
+   (fate-path-bar--fit
+    width `(,names
+            ,@(cl-loop for tail on (cdr names) collect `("…" ,@tail))
+            ,(last names)
+            ,(and names (> width 6)
+                  (list (truncate-string-to-width (car (last names)) (- width 3)
+                                                  nil nil "…")))))))
 
 (defun fate-path-bar--string ()
   "Return the bar of the selected window.
@@ -202,7 +202,7 @@ names of what is around the innermost thing point is in."
     (pcase-let* ((`(,_ ,directories ,name) fate-path-bar--path)
                  (width (- (window-width) (string-width name) 1))
                  (names (fate-path-bar--names (if (fate-path-bar--breadcrumb-p)
-                                                  (fate-path-bar--breadcrumb-parts)
+                                                  (fate-path-bar--breadcrumb)
                                                 fate-path-bar--trail)
                                               width)))
       (concat (propertize " " 'display '(space :align-to 0))
@@ -214,10 +214,8 @@ names of what is around the innermost thing point is in."
 
 (defun fate-path-bar--take-breadcrumb ()
   "Show the breadcrumb of lsp-bridge as a part of the bar, not after it."
-  (when (and (bound-and-true-p fate-path-bar-mode) (consp header-line-format)
-             (member fate-path-bar--breadcrumb-format header-line-format))
-    (setq fate-path-bar--breadcrumb t
-          header-line-format (list fate-path-bar--format))))
+  (when (bound-and-true-p fate-path-bar-mode)
+    (setq header-line-format (list fate-path-bar--format))))
 
 ;;;###autoload
 (define-minor-mode fate-path-bar-mode
@@ -225,15 +223,13 @@ names of what is around the innermost thing point is in."
   :lighter nil
   (if fate-path-bar-mode
       (progn
-        (fate-path-bar--take-breadcrumb)
         (setq header-line-format (list fate-path-bar--format))
         (setq-local doom-modeline-buffer-file-name-style 'file-name)
         (unless fate-path-bar--timer
           (setq fate-path-bar--timer
                 (run-with-idle-timer 0.2 t #'fate-path-bar--update))))
     (setq header-line-format (and (fate-path-bar--breadcrumb-p)
-                                  (list fate-path-bar--breadcrumb-format))
-          fate-path-bar--breadcrumb nil)
+                                  (list fate-path-bar--breadcrumb-format)))
     (kill-local-variable 'doom-modeline-buffer-file-name-style))
   (when (fboundp 'doom-modeline-update-buffer-file-name)
     (doom-modeline-update-buffer-file-name)))

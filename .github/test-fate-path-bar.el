@@ -35,6 +35,15 @@
   (string-trim (substring-no-properties
                 (string-replace "%%" "%" (fate-path-bar--string)))))
 
+(defun fpb-test--click (text)
+  "Click on TEXT in the bar, and return non-nil if that is a button."
+  (set-window-buffer nil (current-buffer))
+  (let ((bar (fate-path-bar--string)))
+    (when-let* ((map (get-text-property (string-search text bar) 'local-map bar)))
+      (funcall (keymap-lookup map "<header-line> <mouse-1>")
+               `(mouse-1 (,(selected-window) header-line (0 . 0) 0)))
+      t)))
+
 (ert-deftest fpb-test-headings ()
   "The bar goes from the project down to the heading point is under."
   (fpb-test--with-file "docs/a.org" "Intro\n* One\n** TODO Two\ntext\n* Three\n"
@@ -86,26 +95,23 @@
 (ert-deftest fpb-test-buttons ()
   "Each directory in the bar is a button that lists its own files."
   (fpb-test--with-file "src/deep/a.el" ""
-    (let ((of (lambda (file)
-                (mapcar (lambda (name)
-                          (file-relative-name
-                           (get-text-property 0 'fate-path-bar-directory name) dir))
-                        (nth 1 (fate-path-bar--make-path file))))))
-      (should (equal (funcall of file) '("lab/" "lab/src/" "lab/src/deep/")))
-      ;; A directory, as in Dired
-      (should (equal (funcall of (file-name-directory file)) '("lab/" "lab/src/"))))
-    (let* ((bar (fate-path-bar--string))
-           (at (string-search "src" bar))
-           asked)
+    (let (asked)
       (cl-letf (((symbol-function 'find-file)
-                 (lambda () (interactive) (setq asked default-directory))))
-        (fate-path-bar-find-file
-         `(mouse-1 (,(selected-window) header-line (0 . 0) 0 (,bar . ,at))))
-        (should (equal asked (file-name-concat dir "lab/src/")))
-        (setq asked nil)
-        (fate-path-bar-find-file
-         `(mouse-1 (,(selected-window) header-line (0 . 0) 0 (,bar . ,(string-search "a.el" bar)))))
-        (should-not asked)))))
+                 (lambda ()
+                   (interactive)
+                   (setq asked (cons (file-relative-name default-directory dir)
+                                     use-file-dialog)))))
+        (pcase-dolist (`(,name . ,directory)
+                       '(("lab" . "lab/") ("src" . "lab/src/") ("deep" . "lab/src/deep/")))
+          (should (fpb-test--click name))
+          (should (equal asked (list directory))))
+        (should-not (fpb-test--click "a.el"))
+        ;; A directory, as in Dired
+        (setq buffer-file-name nil major-mode 'dired-mode
+              default-directory (file-name-directory file))
+        (should (fpb-test--click "src"))
+        (should (equal asked '("lab/src/")))
+        (should-not (fpb-test--click "deep"))))))
 
 (ert-deftest fpb-test-turn-on ()
   "Files and directories get the bar, other buffers and header lines do not."
@@ -126,21 +132,26 @@
     (should-not fate-path-bar-mode)))
 
 (defvar lsp-bridge-breadcrumb-mode nil)
+(defvar lsp-bridge-breadcrumb--last-response '((:name "Outer" :kind "Class" :pos 1)
+                                               (:name "inner" :kind "Method" :pos 4)))
 
 (ert-deftest fpb-test-breadcrumb ()
   "The bar takes the breadcrumb in, whichever of the two comes first."
   (let ((bar (list fate-path-bar--format))
         (theirs (list fate-path-bar--breadcrumb-format)))
-    (cl-letf (((symbol-function 'lsp-bridge-breadcrumb--header-line)
-               (lambda () "I›\u200b Outer › \u200b inner ")))
+    (cl-letf (((symbol-function 'lsp-bridge-breadcrumb--header-line) #'ignore)
+              ((symbol-function 'lsp-bridge-breadcrumb--icon) (lambda (&rest _) " "))
+              ((symbol-function 'acm-backend-lsp-position-to-point) #'identity))
       (dolist (first '(ours theirs))
-        (fpb-test--with-file "a.el" ""
+        (fpb-test--with-file "a.el" ";; a b"
           (setq-local lsp-bridge-breadcrumb-mode t)
           (when (eq first 'ours) (fate-path-bar--turn-on))
           (push (car theirs) header-line-format)
           (if (eq first 'ours) (fate-path-bar--take-breadcrumb) (fate-path-bar--turn-on))
           (should (equal header-line-format bar))
           (should (equal (fpb-test--bar) "lab › a.el › Outer › inner"))
+          (should (fpb-test--click "inner"))
+          (should (= (point) 4))
           ;; Without lsp-bridge the mode of the buffer says where point is.
           (setq lsp-bridge-breadcrumb-mode nil)
           (should (equal (fpb-test--bar) "lab › a.el"))

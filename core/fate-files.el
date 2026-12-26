@@ -42,23 +42,13 @@
   :custom
   (tramp-default-method "ssh"))
 
-(defun fate/dired-details (limit)
-  "Match all that comes before the name of a file, up to LIMIT."
-  (let (found)
-    (while (and (not found)
-                (re-search-forward "^..[-dlbcps][-rwxsStT]\\{9\\}.*$" limit t))
-      (let ((start (match-beginning 0)) (end (match-end 0)))
-        (goto-char start)
-        (when-let* ((name (dired-move-to-filename nil end)))
-          (setq found (list (+ 2 start) name)))
-        (goto-char end)))
-    (when found
-      (set-match-data found)
-      t)))
-
 (defun fate/dired-dim-details ()
   "Have the names of files stand out from their details."
-  (font-lock-add-keywords nil '((fate/dired-details 0 'shadow t)) t))
+  (font-lock-add-keywords
+   nil `((,(concat "^..\\([-dlbcps][-rwxsStT]\\{9\\}.*?\\(?:"
+                   directory-listing-before-filename-regexp "\\)\\)")
+          1 'shadow t))
+   t))
 
 (use-package dired
   :ensure nil

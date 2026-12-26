@@ -20,6 +20,7 @@
 
 (use-package plz :defer t)
 (declare-function plz "plz")
+(declare-function fate/panel-background "fate-ui")
 
 (defface fate-calendar-cn-holiday
   '((t :inherit error :weight bold))
@@ -258,8 +259,7 @@ Runs after `calendar-mark-holidays', i.e. on every redraw and on \\`x'."
   (setq header-line-format
         (concat " " (propertize (string-replace "%" "%%" (string-remove-suffix "%-" title))
                                 'face 'bold)))
-  (face-remap-add-relative 'default 'fate-panel)
-  (face-remap-add-relative 'fringe 'fate-panel))
+  (fate/panel-background))
 
 (defun fate-calendar--color-list (&rest _)
   "Have the holidays stand out from their dates, in the color of their country."

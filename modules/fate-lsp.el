@@ -53,33 +53,10 @@
      'font-lock-string-face)
     (_ 'shadow)))
 
-(defun fate/acm-follow-theme ()
-  "Let the theme say what the completion popup and its icons look like."
-  (dolist (icon acm-icon-alist)
-    (setcdr icon (list (nth 1 icon) (nth 2 icon)
-                       (fate/acm-icon-face (car icon)))))
-  (define-advice acm-frame-init-colors (:around (init &rest args) follow-theme)
-    "Mix colors as INIT does with ARGS only for a theme that has none."
-    (if (seq-some (lambda (theme)
-                    (assq theme (get 'acm-frame-select-face 'theme-face)))
-                  custom-enabled-themes)
-        (dolist (face '(acm-frame-default-face acm-frame-select-face))
-          ;; Undo what was mixed for the theme before.
-          (set-face-attribute face nil
-                              :foreground 'unspecified :background 'unspecified)
-          (face-spec-recalc face nil)
-          (dolist (frame (frame-list))
-            (face-spec-recalc face frame)))
-      (apply init args)))
-  (acm-frame-init-colors t)
-  ;; Icons are kept as they were first drawn.
-  (add-hook 'enable-theme-functions #'fate/acm-forget-icons))
-
 (defun fate/acm-forget-icons (&rest _)
-  "Have the completion icons drawn anew, in the colours of the theme."
+  "Have the icons drawn anew, which are kept in the colours of the last theme."
   (clrhash acm-icon-cache)
-  (clrhash lsp-bridge-breadcrumb--icon-cache)
-  (setq lsp-bridge-breadcrumb--bar-img nil))
+  (clrhash lsp-bridge-breadcrumb--icon-cache))
 
 (use-package lsp-bridge
   :vc (:url "https://github.com/manateelazycat/lsp-bridge")
@@ -98,14 +75,12 @@
   (add-to-list
     'lsp-bridge-single-lang-server-extension-list
     '(("less") . "vscode-css-language-server"))
-  (fate/acm-follow-theme)
+  ;; The theme says what the icons of the completion popup look like.
+  (pcase-dolist (`(,kind . ,icon) acm-icon-alist)
+    (setf (nth 2 icon) (fate/acm-icon-face kind)))
+  (add-hook 'enable-theme-functions #'fate/acm-forget-icons)
   (nconc acm-backend-capf-mode-list '(forge-post-mode))
   (add-hook 'lsp-bridge-mode-hook #'flycheck-lsp-bridge-setup)
-  (setq lsp-bridge-breadcrumb-separator (propertize "›" 'face 'shadow)
-        ;; The face of the header line gives it its height
-        lsp-bridge-breadcrumb-bar-height 1
-        ;; `fate-path-bar' shortens names where there is no room for them
-        lsp-bridge-breadcrumb-max-segment-length 60)
   (add-hook 'lsp-bridge-mode-hook #'lsp-bridge-breadcrumb-mode)
   :custom
   (acm-enable-tabnine nil)
