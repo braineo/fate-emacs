@@ -91,6 +91,8 @@
   (keymap-set magit-mode-map "C-c C-d" #'fate/review)
   (transient-append-suffix 'forge-dispatch "v p"
     '("v r" "review" fate/review))
+  (transient-append-suffix 'forge-dispatch "v r"
+    '("v l" "review local changes" fate/review-local))
 
   ;; Write posts in `markdown-ts-mode', as other markdown is, instead of
   ;; Forge's `gfm-mode', which colours "Note: text" in a code block as

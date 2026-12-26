@@ -313,7 +313,7 @@ branch: the merge-base is left to `git diff --merge-base'."
            :filter (fate/todos--filter st re)
            :sentinel (lambda (p _)
                        (unless (process-live-p p)
-                         (when-let ((tail (fate/todos--state-leftover st)))
+                         (when-let* ((tail (fate/todos--state-leftover st)))
                            (fate/todos--add-sum st tail)
                            (fate/todos--parse-line tail re (fate/todos--state-pending st)))
                          (setf (fate/todos--state-proc st) nil)
@@ -380,7 +380,7 @@ Return ((KEYWORD COUNT (FILE . ITEMS)...)...)."
       (when added
         (maphash (lambda (_kw items)
                    (dolist (it items)
-                     (when-let ((lines (gethash (car it) added)))
+                     (when-let* ((lines (gethash (car it) added)))
                        (when (or (eq lines t) (gethash (nth 1 it) lines))
                          (push it branch)
                          (setq branch-sum (logand (+ branch-sum (sxhash-equal (nth 6 it))
@@ -407,7 +407,7 @@ Return ((KEYWORD COUNT (FILE . ITEMS)...)...)."
               (cl-remove-if-not #'buffer-live-p (fate/todos--state-buffers st)))
         (dolist (buf (fate/todos--state-buffers st))
           (fate/todos--replace-section buf st))
-        (when-let ((lb (get-buffer (fate/todos--list-buffer-name root))))
+        (when-let* ((lb (get-buffer (fate/todos--list-buffer-name root))))
           (with-current-buffer lb
             ;; Never inside this sentinel: a visible list is redrawn in its
             ;; own step once Emacs is idle, a hidden one when next shown.
@@ -548,7 +548,7 @@ expanded one."
 
 (defun fate/todos-insert ()
   "Magit status section inserter.  Never waits for the scan."
-  (when-let ((root (magit-toplevel)))
+  (when-let* ((root (magit-toplevel)))
     (let ((st (fate/todos--state root)))
       (cl-pushnew (current-buffer) (fate/todos--state-buffers st))
       (fate/todos--request-scan root st)
@@ -794,7 +794,7 @@ With KEYWORD (or `branch') and FILE, put point on that group/file."
                      (goto-char (point-min))
                      (if (eq keyword 'branch)
                          ;; First TODO marked as added since the base.
-                         (when-let ((p (text-property-any (point-min) (point-max)
+                         (when-let* ((p (text-property-any (point-min) (point-max)
                                                           'fate-todos-new t)))
                            (goto-char p) (line-beginning-position))
                        (when (re-search-forward (concat "^" (regexp-quote keyword) " ([0-9]+)$") nil t)
