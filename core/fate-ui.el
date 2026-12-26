@@ -40,19 +40,19 @@
 ;; highlight the current line
 (global-hl-line-mode t)
 
-;; right border takes 1 pixel on right split buffer, make fringe visible
+;; A line between windows, wide enough to be seen and dragged
 (setopt window-divider-default-places t
         window-divider-default-bottom-width 1
-        window-divider-default-right-width (if fate-ui--doom-theme 1 16)
+        window-divider-default-right-width (if fate-ui--doom-theme 1 3)
         window-combination-resize t)
 (window-divider-mode)
 
-;; Room around and between things: a margin in the frame, a gutter between
-;; windows (it is the divider, so it can still be dragged) and taller lines.
+;; Some room around and between things: a slim margin in the frame and taller
+;; lines.
 (unless fate-ui--doom-theme
-  (add-to-list 'default-frame-alist '(internal-border-width . 24))
+  (add-to-list 'default-frame-alist '(internal-border-width . 8))
   (when (display-graphic-p)
-    (set-frame-parameter nil 'internal-border-width 24)))
+    (set-frame-parameter nil 'internal-border-width 8)))
 
 (defun fate/roomy-lines ()
   "Spread the lines of this buffer, the text in the middle of each."
@@ -156,10 +156,10 @@
         ;; multiple-cursors.el
         `(mc/cursor-bar-face ((,c :background ,cursor)))
         `(mc/cursor-face ((,c :background ,cursor :foreground ,bg-main)))
-        ;; The gutter between windows is of no color
-        `(window-divider ((,c :foreground ,bg-main)))
-        `(window-divider-first-pixel ((,c :foreground ,bg-main)))
-        `(window-divider-last-pixel ((,c :foreground ,bg-main)))
+        ;; The line between windows
+        `(window-divider ((,c :foreground ,border)))
+        `(window-divider-first-pixel ((,c :foreground ,border)))
+        `(window-divider-last-pixel ((,c :foreground ,border)))
         ;; A thin bar, see `fate-diff-hl-bar'
         `(diff-hl-insert ((,c :foreground ,bg-added-fringe :background ,fringe)))
         `(diff-hl-delete ((,c :foreground ,bg-removed-fringe :background ,fringe)))
