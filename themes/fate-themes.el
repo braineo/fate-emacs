@@ -236,7 +236,8 @@ OWN goes first, then `fate-themes--shared'; Modus Vivendi has the rest."
     `(mode-line-active ((,c :inherit mode-line)))
     `(mode-line-inactive ((,c :background ,bg-bar :foreground ,fg-quiet)))
     `(mode-line-highlight ((,c :background ,bg-hover :foreground ,fg-main)))
-    `(header-line ((,c :background ,bg-bar :foreground ,fg-main)))
+    ;; A fine cut parts it from the mode line of a window above
+    `(header-line ((,c :background ,bg-bar :foreground ,fg-main :overline ,bg-main)))
     `(header-line-inactive ((,c :inherit header-line)))
     `(tab-line ((,c :background ,bg-bar :foreground ,fg-main)))
     `(tab-line-active ((,c :inherit tab-line)))

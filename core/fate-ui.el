@@ -40,9 +40,10 @@
 ;; highlight the current line
 (global-hl-line-mode t)
 
-;; A line between windows, wide enough to be seen and dragged
+;; A line between windows side by side, wide enough to be seen and dragged.
+;; Of windows on top of each other the bars show where one ends.
 (setopt window-divider-default-places t
-        window-divider-default-bottom-width 1
+        window-divider-default-bottom-width (if fate-ui--doom-theme 1 0)
         window-divider-default-right-width (if fate-ui--doom-theme 1 3)
         window-combination-resize t)
 (window-divider-mode)
@@ -156,10 +157,10 @@
         ;; multiple-cursors.el
         `(mc/cursor-bar-face ((,c :background ,cursor)))
         `(mc/cursor-face ((,c :background ,cursor :foreground ,bg-main)))
-        ;; The line between windows
-        `(window-divider ((,c :foreground ,border)))
-        `(window-divider-first-pixel ((,c :foreground ,border)))
-        `(window-divider-last-pixel ((,c :foreground ,border)))
+        ;; The line between windows is one with the bars
+        `(window-divider ((,c :foreground ,bg-mode-line-active)))
+        `(window-divider-first-pixel ((,c :foreground ,bg-mode-line-active)))
+        `(window-divider-last-pixel ((,c :foreground ,bg-mode-line-active)))
         ;; A thin bar, see `fate-diff-hl-bar'
         `(diff-hl-insert ((,c :foreground ,bg-added-fringe :background ,fringe)))
         `(diff-hl-delete ((,c :foreground ,bg-removed-fringe :background ,fringe)))
