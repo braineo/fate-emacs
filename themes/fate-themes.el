@@ -13,9 +13,10 @@
 ;;
 ;; - Blue is for "here" and "on": cursor, prompt, matches, headings, keys.
 ;;   Red and green only say how something stands.
-;; - Yellow is for what a thing is: types, and identifiers such as the hash of
-;;   a commit.  It is softer than the yellow of warnings, which are waves or
-;;   icons besides.  Behind text it is the match one is at, among those in blue.
+;; - Yellow is an accent, for what is short and seldom: numbers, constants, the
+;;   hash of a commit.  Not for types, which are everywhere in typed code.  It
+;;   is softer than the yellow of warnings, which are waves or icons besides.
+;;   Behind text it is the match one is at, among those in blue.
 ;; - Every foreground has a contrast of 7:1 or more (WCAG AAA) on every
 ;;   background that text gets, the diffs and the selection included.
 ;;   .github/test-fate-themes.el holds them to it.
@@ -63,7 +64,7 @@
     (rust "#ffa68c")
     (gold "#e4b47f")
     (yellow-soft "#eccb7a")
-    (orange "#f7ad6c")
+    (sky "#9ad4f5")
     (olive "#a7c97a")
     (slate "#8cc6d6")
     (indigo "#b0bafc")
@@ -175,8 +176,8 @@
     ;; Code
     (builtin magenta)
     (comment fg-dim)
-    (constant orange)
-    (number orange)
+    (constant yellow-soft)
+    (number yellow-soft)
     (docstring fg-dim)
     (docmarkup magenta-cooler)
     (fnname magenta)
@@ -189,7 +190,7 @@
     (escape magenta)
     (regexp string)
     (property-use fg-main)
-    (type yellow-soft)
+    (type sky)
     (variable cyan)
     (variable-use fg-main)
 
