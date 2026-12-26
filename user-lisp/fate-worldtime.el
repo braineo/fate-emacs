@@ -304,23 +304,27 @@ selected column, WIDTH the label column width."
          (index 0))
     (setq fate-worldtime--base base)
     (erase-buffer)
-    (let ((sep (propertize "  —  " 'face 'fate-worldtime-hint)))
-      (insert (propertize "World Time" 'face 'fate-worldtime-title) sep
-              (propertize (format-time-string "%A %d %B %Y  %H:%M %Z"
-                                              fate-worldtime--ref base-zone)
-                          'face 'fate-worldtime-time)
-              sep
-              (propertize base-label 'face 'fate-worldtime-label)
-              "\n"))
-    (insert (propertize
-             (concat "  f/b or ←/→: ±hour   ↑/↓: base zone   n/p: ±day   "
-                     ".: pick   t: now   g: refresh   q: quit\n\n")
-             'face 'fate-worldtime-hint))
+    (let ((sep (propertize " · " 'face 'fate-worldtime-hint)))
+      (setq header-line-format
+            (string-replace
+             "%" "%%"
+             (concat " " (propertize "World Time" 'face 'fate-worldtime-title) sep
+                     (propertize (format-time-string "%A %d %B %Y  %H:%M %Z"
+                                                     fate-worldtime--ref base-zone)
+                                 'face 'fate-worldtime-time)
+                     (unless (string-empty-p base-label)
+                       (concat sep (propertize base-label
+                                               'face 'fate-worldtime-label)))))))
+    (insert "\n")
     (dolist (entry entries)
       (fate/worldtime--insert-row entry base-zone
                                   (fate/worldtime--home-p (car entry))
                                   (= index base) ws sel width)
       (setq index (1+ index)))
+    (insert (propertize
+             (concat "  f/b or ←/→: ±hour   ↑/↓: base zone   n/p: ±day\n"
+                     "  .: pick   t: now   g: refresh   q: quit\n")
+             'face 'fate-worldtime-hint))
     (goto-char (point-min))
     (forward-line (1- line))))
 

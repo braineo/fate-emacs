@@ -193,10 +193,12 @@
          face nil :box `(:line-width (1 . ,padding)
                          :color ,(face-background face nil 'default)))))))
 
+(add-hook 'after-init-hook #'global-fate-path-bar-mode)
 (add-hook 'window-setup-hook #'fate/fit-bars)
 (add-hook 'enable-theme-functions #'fate/fit-bars)
 
 (dolist (hook '(fate-rg-mode-hook fate-portfolio-view-mode-hook
+                fate-worldtime-mode-hook fate-currency-mode-hook
                 lsp-bridge-ref-mode-hook help-mode-hook
                 helpful-mode-hook compilation-mode-hook
                 flycheck-error-list-mode-hook minibuffer-setup-hook))
@@ -247,7 +249,13 @@
                                 'fate-chip-modified)
                                (t 'fate-chip))
                    'help-echo "M-1 to M-9: go to the window of that number")
-       " "))))
+       (and (bound-and-true-p popper-popup-status)
+            (propertize " popup" 'face 'shadow))
+       " ")))
+  ;; The number of the window is what changes color with the state.
+  (define-advice doom-modeline-buffer-file-state-icon (:filter-args (args) quiet)
+    "Show the lock and the like in no color of a warning."
+    (append (butlast args) '(shadow))))
 
 (defface fate-logo-name '((t :inherit shadow :height 1.3))
   "The name below the logo.")

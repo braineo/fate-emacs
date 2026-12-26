@@ -393,13 +393,13 @@ Also records the plot geometry in `fate-currency--chart'."
                                        fate-currency-list))))
     (setq fate-currency--base base)
     (erase-buffer)
-    (insert (propertize "Currency" 'face 'fate-currency-title)
-            (propertize "  —  " 'face 'fate-currency-hint)
-            (if base (format "%s %s" (fate/currency--format fate-currency--amount) base) "")
-            "\n"
-            (propertize (concat "  0-9: base amount   RET: set base   n/p: row   TAB: range   ←/→: scrub   "
-                                "+/-: add/remove   w: copy   g: refresh   q: quit\n\n")
-                        'face 'fate-currency-hint))
+    (setq header-line-format
+          (concat " " (propertize "Currency" 'face 'fate-currency-title)
+                  (when base
+                    (concat (propertize " · " 'face 'fate-currency-hint)
+                            (format "%s %s" (fate/currency--format fate-currency--amount)
+                                    base)))))
+    (insert "\n")
     (if (null base)
         (insert "  No currencies.  Press + to add one.\n")
       (dolist (code fate-currency-list)
@@ -425,6 +425,10 @@ Also records the plot geometry in `fate-currency--chart'."
       (when target
         (insert "\n")
         (fate/currency--insert-chart base target win)))
+    (insert (propertize
+             (concat "\n  0-9: base amount   RET: set base   n/p: row   TAB: range\n"
+                     "  ←/→: scrub   +/-: add/remove   w: copy   g: refresh   q: quit\n")
+             'face 'fate-currency-hint))
     (goto-char (point-min))
     (forward-line (1- line))
     (when win (set-window-point win (point)))))
