@@ -48,13 +48,7 @@
         window-combination-resize t)
 (window-divider-mode)
 
-;; Some room around and between things: a slim margin in the frame and taller
-;; lines.
-(unless fate-ui--doom-theme
-  (add-to-list 'default-frame-alist '(internal-border-width . 8))
-  (when (display-graphic-p)
-    (set-frame-parameter nil 'internal-border-width 8)))
-
+;; Taller lines.  For the room beside them see `fate/fit-bars'.
 (defun fate/roomy-lines ()
   "Spread the lines of this buffer, the text in the middle of each."
   (setq-local line-spacing '(0.1 . 0.1)))
@@ -187,12 +181,16 @@
 ;; breadcrumb, the search, the tabs, the file under review.  It stays while
 ;; that scrolls below it.  The one at the bottom, the mode line, says how the
 ;; buffer stands.  Both are of one color and one height, and what is on in
-;; them is a chip.
+;; them is a chip.  They go from edge to edge, while the text between them
+;; stands in by a character: below the path, above the number of the window.
 (defun fate/fit-bars (&rest _)
-  "Make the bars at the top of windows as tall as the mode line."
+  "Make the bars at the top of windows as tall as the mode line.
+Make the fringes as wide as a character, for the text to be in line."
   (when (and (display-graphic-p) (not fate-ui--doom-theme))
     (let ((padding (round (* 0.3 (frame-char-height)))))
       (setq doom-modeline-height (+ (frame-char-height) (* 2 padding)))
+      ;; and a pixel, as of `doom-modeline-bar-width'
+      (set-fringe-mode (1+ (frame-char-width)))
       (dolist (face '(header-line tab-line))
         (set-face-attribute
          face nil :box `(:line-width (1 . ,padding)
@@ -241,6 +239,9 @@
     (advice-add segment :before-while
                 (lambda (&rest _)
                   (or (not buffer-file-name) (> (window-total-width) 95)))))
+  (define-advice doom-modeline-segment--bar (:filter-return (bar) flush)
+    "Have no space after BAR, for the number to be at the edge."
+    (and bar (substring bar 0 -1)))
   (define-advice doom-modeline-segment--window-number (:override () chip)
     "Show the number of the window, and by its color how the buffer stands."
     (let ((number (if (fboundp 'winum-get-number-string)
