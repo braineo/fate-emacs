@@ -163,7 +163,8 @@
       (setopt highlight-parentheses-colors
               (list blue-cooler magenta-cooler magenta cyan green-faint fg-dim))))
 
-  (add-hook 'modus-themes-after-load-theme-hook #'fate/modus-themes-custom-faces)
+  ;; However the theme is loaded; `load-theme' runs no hook of Modus.
+  (add-hook 'enable-theme-functions #'fate/modus-themes-custom-faces)
   ;; acm mixes colors of its own over its faces whenever a theme is loaded.
   (advice-add 'acm-frame-init-colors :override #'ignore)
   ;; Have `modus-themes-select' and the like offer the Fate themes as well.
