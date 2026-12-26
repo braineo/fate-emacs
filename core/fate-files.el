@@ -42,8 +42,17 @@
   :custom
   (tramp-default-method "ssh"))
 
+(defun fate/dired-dim-details ()
+  "Have the names of files stand out from their details."
+  (font-lock-add-keywords
+   nil `((,(concat "^..\\([-dlbcps][-rwxsStT]\\{9\\}.*?\\(?:"
+                   directory-listing-before-filename-regexp "\\)\\)")
+          1 'shadow t))
+   t))
+
 (use-package dired
   :ensure nil
+  :hook (dired-mode . fate/dired-dim-details)
   :bind (:map dired-mode-map
               ;; open with the system default application
               ("C-<return>" . dired-do-open))

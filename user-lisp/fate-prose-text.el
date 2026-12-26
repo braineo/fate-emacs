@@ -112,10 +112,15 @@ renderer links, and math between \\( \\) or \\[ \\], which MathJax reads.")
                (syntax (treesit-node-end text) (treesit-node-end node))
                (walk text))
               (t (mapc #'walk (treesit-node-children node t)))))))
-      (mapc #'walk (treesit-node-children
-                    (treesit-parse-string (buffer-substring-no-properties beg end)
-                                          'markdown-inline)
-                    t)))
+      ;; Not `treesit-parse-string': the garbage collector kills the buffer
+      ;; that one hides, `kill-buffer-hook' with it, and Emacs may crash.
+      (let ((text (buffer-substring-no-properties beg end)))
+        (with-temp-buffer
+          (insert text)
+          (mapc #'walk (treesit-node-children
+                        (treesit-parser-root-node
+                         (treesit-parser-create 'markdown-inline))
+                        t)))))
     (save-excursion
       (goto-char beg)
       (let ((case-fold-search nil))

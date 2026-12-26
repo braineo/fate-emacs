@@ -1,0 +1,24 @@
+;;; fate-ink-theme.el --- A dark theme just off black  -*- lexical-binding: t; -*-
+
+;; Author: Binbin Ye
+
+;;; Code:
+
+(require 'fate-themes
+         (expand-file-name "fate-themes" (file-name-directory
+                                          (or load-file-name buffer-file-name))))
+
+(fate-themes-define fate-ink
+  "A dark theme just off black, legible at 7:1 (WCAG AAA) throughout."
+  (bg-main     "#0c0e13")
+  (bg-dim      "#07090d")
+  (bg-hl-line  "#171a1e")
+  (bg-inactive "#171a1e")
+  (bg-active   "#2b2e34")
+  (bg-bar      "#1c2028")
+  (bg-region   "#272e3b")
+  (border      "#33353b")
+  (fg-main     "#f4f5f8")
+  (fg-quiet    "#a5acb7"))
+
+;;; fate-ink-theme.el ends here

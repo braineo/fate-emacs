@@ -1493,6 +1493,7 @@ Run after each command."
   (setq tab-line-format '(:eval (fate/review--tab-line)))
   (setq header-line-format '(:eval (fate/review--header-line)))
   (face-remap-set-base 'tab-line 'header-line) ;two bars that look alike
+  (face-remap-add-relative 'header-line :overline nil) ;and as one
   (add-hook 'magit-section-set-visibility-hook #'fate/review--visibility -90 t)
   (add-hook 'magit-refresh-buffer-hook
             (lambda () (fate/review--goto fate-review--where)) nil t)
@@ -2606,6 +2607,7 @@ Edits made meanwhile, in Emacs or by an agent, are shown without g."
           (oset forge-buffer-topic head-rev head)
           (fate/review--refresh))))))
 
+;;;###autoload
 (defun fate/review-local (base)
   "Review the changes of the working tree since BASE, committed or not.
 BASE is the upstream of the branch, so what is not pushed yet is

@@ -1,0 +1,384 @@
+;;; fate-themes.el --- What the Fate themes share        -*- lexical-binding: t; -*-
+
+;; Author: Binbin Ye
+
+;;; Commentary:
+
+;; `fate-ink' (near black) and `fate-slate' (dark slate) stand on top of the
+;; Modus themes: this is a palette of theirs with other values, so that every
+;; package they style is styled here as well, plus the faces of what they do
+;; not know: lsp-bridge, acm, codediff and the packages in user-lisp/.
+;;
+;; The colours follow three rules:
+;;
+;; - Blue is for "here" and "on": cursor, prompt, matches, headings, keys.
+;;   Red, yellow and green only say how something stands.
+;; - Every foreground has a contrast of 7:1 or more (WCAG AAA) on every
+;;   background that text gets, the diffs and the selection included.
+;;   .github/test-fate-themes.el holds them to it.
+;; - What marks text is told apart by hue and by shape: errors and warnings
+;;   are waves in red and yellow, spelling is magenta dots, prose is blue
+;;   dashes.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'modus-themes)
+
+(defconst fate-themes--shared
+  '(;; Text
+    (red "#fea69d")
+    (red-warmer "#ffa695")
+    (red-cooler "#ffa4a8")
+    (red-faint "#fea694")
+    (red-intense "#fea6a0")
+    (green "#64d290")
+    (green-warmer "#86d133")
+    (green-cooler "#38d684")
+    (green-faint "#88ca9f")
+    (green-intense "#44df44")
+    (yellow "#d3bf46")
+    (yellow-warmer "#fec43f")
+    (yellow-cooler "#e4b47f")
+    (yellow-faint "#d6b984")
+    (yellow-intense "#efef00")
+    (blue "#74c4ff")
+    (blue-warmer "#9abeff")
+    (blue-cooler "#59c8ff")
+    (blue-faint "#92c1fe")
+    (blue-intense "#91c0ff")
+    (magenta "#feacd0")
+    (magenta-warmer "#ff9aef")
+    (magenta-cooler "#c3b2fe")
+    (magenta-faint "#d4b0ea")
+    (magenta-intense "#ff99fd")
+    (cyan "#00d3d0")
+    (cyan-warmer "#4ae2f0")
+    (cyan-cooler "#6ae4b9")
+    (cyan-faint "#bde5f9")
+    (cyan-intense "#00eff0")
+    (rust "#ffa68c")
+    (gold "#e4b47f")
+    (olive "#a7c97a")
+    (slate "#8cc6d6")
+    (indigo "#b0bafc")
+    (maroon "#f8a4cd")
+    (pink "#e1add1")
+
+    ;; Behind text
+    (bg-red-intense "#823239")
+    (bg-green-intense "#025931")
+    (bg-yellow-intense "#5a4b03")
+    (bg-blue-intense "#1d4d87")
+    (bg-magenta-intense "#6e3871")
+    (bg-cyan-intense "#025463")
+    (bg-red-subtle "#4e151b")
+    (bg-green-subtle "#11341f")
+    (bg-yellow-subtle "#342b05")
+    (bg-blue-subtle "#182d47")
+    (bg-magenta-subtle "#3a223b")
+    (bg-cyan-subtle "#01323c")
+    (bg-red-nuanced "#2a1515")
+    (bg-green-nuanced "#0d2114")
+    (bg-yellow-nuanced "#211b07")
+    (bg-blue-nuanced "#101c2c")
+    (bg-magenta-nuanced "#241625")
+    (bg-cyan-nuanced "#042026")
+    (bg-completion       "#202c46")
+    (bg-hover            "#2c3d5d")
+    (bg-hover-secondary  "#3a223b")
+
+    (bg-added            "#0f2a1a")
+    (bg-added-faint      "#0a1d12")
+    (bg-added-refine     "#0f3620")
+    (bg-added-fringe     "#349d62")
+    (fg-added            green)
+    (fg-added-intense    green)
+    (bg-changed          "#182d47")
+    (bg-changed-faint    "#101c2c")
+    (bg-changed-refine   "#2c3d5d")
+    (bg-changed-fringe   "#478ebc")
+    (fg-changed          fg-main)
+    (fg-changed-intense  blue-cooler)
+    (bg-removed          "#33141a")
+    (bg-removed-faint    "#2a0d0f")
+    (bg-removed-refine   "#51151c")
+    (bg-removed-fringe   "#ce5057")
+    (fg-removed          red-cooler)
+    (fg-removed-intense  red-cooler)
+    (bg-paren-match      "#2c3d5d")
+    (bg-paren-expression "#241625")
+
+    (fg-dim              "#bdbdbd")
+    (fg-alt              cyan-faint)
+
+    ;; What programs print as bright black is text to read all the same
+    (fg-term-black-bright fg-quiet)
+    (bg-term-black-bright fg-quiet)
+
+    ;; Chrome: surfaces told apart by shade, without lines
+    (fringe bg-main)
+    (bg-line-number-inactive unspecified)
+    (bg-line-number-active bg-hl-line)
+    (fg-line-number-inactive fg-quiet)
+    (fg-line-number-active blue-cooler)
+    (bg-mode-line-active bg-bar)
+    (bg-mode-line-inactive bg-bar)
+    (fg-mode-line-inactive fg-quiet)
+    (border-mode-line-active border)
+    (border-mode-line-inactive border)
+    (modeline-err err)
+    (modeline-warning warning)
+    (modeline-info info)
+    (bg-tab-bar bg-dim)
+    (bg-tab-current bg-main)
+    (bg-tab-other bg-dim)
+    (bg-popup bg-dim)
+    (bg-diff-context bg-main)
+    (cursor blue-cooler)
+    (keybind blue-cooler)
+    (name magenta)
+    (identifier cyan-faint)
+    (fg-prompt blue-cooler)
+    (fg-link blue-cooler)
+    (underline-link border)
+    (fg-link-visited magenta-cooler)
+    (underline-link-visited border)
+    (accent-0 blue-cooler)
+    (accent-1 magenta)
+    (accent-2 cyan)
+    (accent-3 magenta-cooler)
+    (fg-completion-match-0 blue-cooler)
+    (fg-completion-match-1 magenta)
+    (fg-completion-match-2 cyan)
+    (fg-completion-match-3 magenta-cooler)
+    (bg-active-argument bg-completion)
+    (fg-active-argument blue-cooler)
+    (bg-active-value bg-completion)
+    (fg-active-value blue-cooler)
+
+    ;; State.  lsp-bridge writes its tooltips in the colour of the underline,
+    ;; so these are as legible as text.
+    (err red-cooler)
+    (warning yellow)
+    (info green)
+    (underline-err "#ff525b")
+    (underline-warning "#e8cf23")
+    (underline-note "#30aff8")
+    (underline-spell "#e472dc")
+
+    ;; Code
+    (builtin magenta)
+    (comment fg-dim)
+    (constant gold)
+    (number gold)
+    (docstring fg-dim)
+    (docmarkup magenta-cooler)
+    (fnname magenta)
+    (fnname-call magenta)
+    (keyword magenta-cooler)
+    (preprocessor magenta-cooler)
+    (property cyan)
+    (rx-construct cyan)
+    (string green-faint)
+    (escape magenta)
+    (regexp string)
+    (property-use fg-main)
+    (type cyan-faint)
+    (variable cyan)
+    (variable-use fg-main)
+
+    ;; Search
+    (bg-search-current bg-cyan-intense)
+    (bg-search-lazy bg-hover)
+    (bg-search-static bg-hover)
+    (bg-search-replace bg-red-intense)
+
+    ;; Prose and dates
+    (fg-heading-1 blue-cooler)
+    (fg-heading-0 fg-main)
+    (fg-heading-2 magenta-cooler)
+    (fg-heading-3 cyan-faint)
+    (fg-heading-4 green-faint)
+    (fg-heading-5 fg-dim)
+    (fg-prose-code cyan)
+    (fg-prose-verbatim green-faint)
+    (prose-table fg-main)
+    ;; Pink is for what is open, as is a file not saved; no heading is pink.
+    (prose-todo magenta)
+    (prose-done green-faint)
+    (prose-tag fg-dim)
+    (date-common slate)
+    (date-deadline red-cooler)
+    (date-scheduled blue-cooler)
+    (date-scheduled-subtle fg-dim)
+    (rainbow-0 fg-main))
+  "What both themes have in common, over `modus-themes-vivendi-palette'.")
+
+(defconst fate-themes-faces
+  (cl-loop
+   for (attributes . faces) in
+   '(;; Weight is for keywords, not for types as well.
+    ((:foreground ,type) font-lock-type-face)
+    ((:foreground ,builtin) font-lock-builtin-face)
+    ((:foreground ,fg-dim) font-lock-misc-punctuation-face)
+    ((:background ,bg-red-subtle) trailing-whitespace)
+
+    ;; Chrome
+    ((:background ,bg-bar :foreground ,fg-main) mode-line)
+    ((:inherit mode-line) mode-line-active)
+    ((:background ,bg-bar :foreground ,fg-quiet) mode-line-inactive)
+    ((:background ,bg-hover :foreground ,fg-main) mode-line-highlight)
+    ;; A fine cut parts it from the mode line of a window above
+    ((:background ,bg-bar :foreground ,fg-main :overline ,bg-main) header-line)
+    ((:inherit header-line) header-line-inactive)
+    ((:background ,bg-bar :foreground ,fg-main) tab-line)
+    ((:inherit tab-line) tab-line-active tab-line-inactive)
+    ((:inherit (bold line-number) :background ,bg-hl-line :foreground ,fg-line-number-active)
+     line-number-current-line)
+    ((:background ,bg-dim :foreground ,fg-main) tooltip)
+    ((:background ,bg-dim) fate-panel)
+    ((:inherit bold :background ,blue-cooler :foreground ,bg-main) fate-chip)
+    ((:inherit bold :background ,magenta :foreground ,bg-main) fate-chip-modified)
+    ((:background ,bg-active :foreground ,fg-dim) fate-chip-inactive)
+    ((:background ,bg-bar) doom-modeline-bar doom-modeline-bar-inactive)
+    ((:foreground ,fg-dim) doom-modeline-buffer-path doom-modeline-project-dir
+     doom-modeline-project-parent-dir doom-modeline-project-root-dir)
+    ((:inherit bold :foreground ,blue-cooler) doom-modeline-buffer-modified)
+    ((:foreground ,cyan) lsp-bridge-alive-mode-line)
+    ((:foreground ,err) lsp-bridge-kill-mode-line)
+
+    ;; Start page
+    ((:inherit bold :foreground ,blue-cooler) dashboard-heading)
+    ((:foreground ,blue-cooler) dashboard-navigator)
+    ((:foreground ,fg-dim) dashboard-no-items-face)
+    ((:inherit italic :foreground ,fg-dim) dashboard-footer-face)
+
+    ;; Dimmed, yet to be read
+    ((:foreground ,fg-dim) aw-background-face org-roam-dim focus-unfocused
+     markup-meta-hide-face)
+
+    ;; Icons of files are many, and yellow is for warnings
+    ((:foreground ,fg-dim) nerd-icons-yellow nerd-icons-lyellow nerd-icons-dyellow
+     nerd-icons-silver nerd-icons-lsilver all-the-icons-silver all-the-icons-lsilver)
+
+    ;; Dates: a chip is where one is, in time as well
+    ((:inherit bold :background ,bg-bar :foreground ,fg-main) calendar-month-header)
+    ((:inherit bold :background ,bg-completion :foreground ,blue-cooler) calendar-today)
+    ((:inherit fate-chip) org-date-selected org-agenda-date-today
+     org-agenda-date-weekend-today)
+    ((:inherit bold :foreground ,blue-cooler) org-agenda-current-time)
+    ((:background ,bg-completion :foreground ,fg-main) secondary-selection)
+    ((:background ,bg-green-subtle :foreground ,fg-main) org-habit-ready-future-face)
+    ((:background ,bg-red-intense :foreground ,fg-main) org-habit-overdue-face)
+    ((:background ,bg-yellow-subtle :foreground ,fg-main) org-habit-alert-future-face)
+
+    ;; Org: what is open stands out, what is done steps back
+    ((:inherit bold :background ,bg-magenta-subtle :foreground ,prose-todo :box (:line-width (4 . -1) :color ,bg-magenta-subtle))
+     org-todo)
+    ((:weight normal :foreground ,fg-dim) org-headline-done org-checkbox-statistics-todo
+     org-checkbox-statistics-done)
+    ((:foreground ,fg-dim) org-agenda-done)
+    ((:weight normal :foreground ,prose-tag) org-tag)
+    ((:inherit (bold modus-themes-fixed-pitch) :foreground ,blue-cooler) org-checkbox)
+
+    ;; Marks under text
+    ((:underline (:style dots :color ,underline-spell)) jinx-misspelled)
+    ((:underline (:style dashes :color ,underline-note)) flycheck-info)
+    ((:foreground ,underline-err) flycheck-fringe-error)
+    ((:foreground ,underline-warning) flycheck-fringe-warning)
+    ((:foreground ,underline-note) flycheck-fringe-info)
+    ((:foreground ,err) flycheck-annotate-error)
+    ((:foreground ,warning) flycheck-annotate-warning)
+    ((:foreground ,blue-cooler) flycheck-annotate-info)
+
+    ;; Keys
+    ((:inherit bold :foreground ,keybind) transient-key-exit transient-key-return
+     transient-key-recurse transient-key-stack which-key-special-key-face)
+    ((:inherit bold :foreground ,cyan) transient-key-stay)
+
+    ;; Consult
+    ((:foreground ,fg-main) consult-file)
+    ((:foreground ,fg-dim) consult-async-split marginalia-mode marginalia-modified
+     marginalia-size marginalia-date)
+
+    ;; Completion popup
+    ((:foreground ,fg-dim :strike-through t) acm-deprecated-face)
+
+    ;; lsp-bridge
+    ((:underline (:style wave :color ,err)) lsp-bridge-diagnostics-error-face)
+    ((:underline (:style wave :color ,warning)) lsp-bridge-diagnostics-warning-face)
+    ((:underline (:style dashes :color ,blue-cooler)) lsp-bridge-diagnostics-info-face)
+    ((:underline (:style dashes :color ,fg-dim)) lsp-bridge-diagnostics-hint-face)
+    ((:inherit italic :foreground ,fg-dim) lsp-bridge-inlay-hint-face
+     lsp-bridge-dart-closing-label-face)
+    ((:background ,bg-hover) lsp-bridge-font-lock-flash)
+    ((:background ,bg-completion) lsp-bridge-document-highlight-face)
+    ((:background ,bg-hover :foreground ,fg-main) lsp-bridge-peek--highlight-symbol-face)
+    ((:height 15 :background ,border :extend t) lsp-bridge-peek-border-face)
+    ((:inherit fate-chip) lsp-bridge-peek-ace-str-face
+     lsp-bridge-ref-font-lock-header-line-edit-mode)
+    ((:foreground ,fg-dim) lsp-bridge-ref-font-lock-header-line-text
+     lsp-bridge-ref-font-lock-command lsp-bridge-ref-font-lock-line-number
+     lsp-bridge-ref-font-lock-column-number lsp-bridge-ref-font-lock-position-splitter)
+    ((:inherit bold :foreground ,fg-main) lsp-bridge-ref-font-lock-file)
+    ((:background ,bg-search-static :foreground ,fg-main) lsp-bridge-ref-font-lock-match)
+    ((:foreground ,err) lsp-bridge-ref-font-lock-diagnostic)
+    ((:background ,bg-added-refine :foreground ,fg-main)
+     lsp-bridge-ref-font-lock-mark-changed)
+    ((:foreground ,err :strike-through t) lsp-bridge-ref-font-lock-mark-deleted)
+    ((:foreground ,name) lsp-bridge-ref-font-lock-function-location)
+
+    ;; Diffs, and the packages in user-lisp/
+    ((:background ,bg-added-faint :extend t) codediff-added fate-review-added)
+    ((:background ,bg-removed-faint :extend t) codediff-removed fate-review-removed)
+    ((:background ,bg-added-refine) codediff-added-text fate-review-added-refine)
+    ((:background ,bg-removed-refine) codediff-removed-text fate-review-removed-refine)
+    ((:background ,bg-dim :foreground ,fg-dim :extend t) codediff-gap)
+    ((:underline ,underline-note) codediff-moved)
+    ((:background ,bg-hl-line :foreground ,fg-main :extend t) codediff-comment)
+    ((:background ,bg-completion :extend t) codediff-comment-range)
+    ((:inherit bold :foreground ,fg-main) codediff-comment-author fate-rg-file
+     fate-worldtime-title fate-currency-title fate-currency-amount)
+    ((:background ,bg-hl-line) magit-section-highlight)
+    ((:background ,bg-hl-line :foreground ,fg-dim) magit-diff-hunk-heading
+     fate-worldtime-fringe)
+    ((:background ,bg-completion :foreground ,fg-main) magit-diff-hunk-heading-highlight
+     fate-worldtime-business)
+    ((:background ,bg-hl-line :foreground ,fg-main) magit-diff-context-highlight)
+    ((:background ,bg-changed-faint :extend t) fate-review-moved)
+    ((:background ,bg-hl-line :foreground ,fg-dim :extend t) fate-review-hunk)
+    ((:foreground ,blue-cooler) fate-review-news)
+    ((:inherit fate-chip) fate-portfolio-tab fate-rg-toggle-on fate-worldtime-selected
+     fate-currency-base)
+    ((:background ,bg-search-static :foreground ,fg-main) fate-rg-match)
+    ((:background ,bg-removed-refine :foreground ,fg-main :strike-through t)
+     fate-rg-removed)
+    ((:background ,bg-added-refine :foreground ,fg-main) fate-rg-added)
+    ((:inherit bold :foreground ,blue-cooler) fate-worldtime-home
+     fate-worldtime-day-boundary)
+    ((:foreground ,fg-main) fate-worldtime-label fate-worldtime-time)
+    ((:foreground ,constant) fate-worldtime-ahead fate-worldtime-behind)
+    ((:foreground ,fg-dim) fate-worldtime-neutral))
+   ;; `(FACE ((,c ATTRIBUTES...))), for the theme to fill in the colors
+   nconc (mapcar (lambda (face) (list '\` (list face (list (cons '(\, c) attributes)))))
+                 faces))
+  "Faces of the Fate themes, in the form of `modus-themes-faces'.
+Written down here as (ATTRIBUTES FACE...).")
+
+(defmacro fate-themes-define (name description &rest own)
+  "Define the theme NAME with DESCRIPTION.
+Its palette has the entries OWN, and the rest from `fate-themes--shared' and
+Modus Vivendi."
+  (declare (indent 1))
+  (let ((palette (intern (format "%s-palette" name))))
+    `(progn
+       (defconst ,palette
+         (seq-uniq (append ',own fate-themes--shared modus-themes-vivendi-palette)
+                   (lambda (a b) (eq (car a) (car b))))
+         ,(format "The palette of `%s'." name))
+       (modus-themes-theme ',name 'fate-themes ,description 'dark
+                           ',palette nil nil 'fate-themes-faces))))
+
+(provide 'fate-themes)
+;;; fate-themes.el ends here

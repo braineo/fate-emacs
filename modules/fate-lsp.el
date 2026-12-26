@@ -36,6 +36,28 @@
   (select-window (display-buffer lsp-bridge-ref-buffer))
   (goto-char (point-min)))
 
+(defun fate/acm-icon-face (kind)
+  "Return the face whose colour the completion icon of KIND takes."
+  (pcase kind
+    ((or "method" "function" "fun" "constructor" "ctor" "macro" "special form")
+     'font-lock-function-name-face)
+    ((or "class" "interface" "i/f" "struct" "enum" "module" "mod" "namespace"
+         "package" "typedef" "type-parameter" "typeparameter" "prototype")
+     'font-lock-type-face)
+    ((or "variable" "var" "field" "property" "prop" "param" "member" "instance")
+     'font-lock-variable-name-face)
+    ((or "keyword" "k/w" "key" "operator" "op") 'font-lock-keyword-face)
+    ((or "constant" "const" "value" "unit" "number" "enum-member" "enummember")
+     'font-lock-constant-face)
+    ((or "text" "string" "snippet" "yas-snippet" "template" "sn")
+     'font-lock-string-face)
+    (_ 'shadow)))
+
+(defun fate/acm-forget-icons (&rest _)
+  "Have the icons drawn anew, which are kept in the colours of the last theme."
+  (clrhash acm-icon-cache)
+  (clrhash lsp-bridge-breadcrumb--icon-cache))
+
 (use-package lsp-bridge
   :vc (:url "https://github.com/manateelazycat/lsp-bridge")
   ;; Load after 1s idle, off the startup path.  Buffers opened before then
@@ -53,6 +75,10 @@
   (add-to-list
     'lsp-bridge-single-lang-server-extension-list
     '(("less") . "vscode-css-language-server"))
+  ;; The theme says what the icons of the completion popup look like.
+  (pcase-dolist (`(,kind . ,icon) acm-icon-alist)
+    (setf (nth 2 icon) (fate/acm-icon-face kind)))
+  (add-hook 'enable-theme-functions #'fate/acm-forget-icons)
   (nconc acm-backend-capf-mode-list '(forge-post-mode))
   (add-hook 'lsp-bridge-mode-hook #'flycheck-lsp-bridge-setup)
   (add-hook 'lsp-bridge-mode-hook #'lsp-bridge-breadcrumb-mode)
