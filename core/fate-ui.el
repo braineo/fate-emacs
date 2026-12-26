@@ -174,8 +174,27 @@
 (defun fate/panel-background ()
   "Set this buffer apart from code by the background of `fate-panel'."
   (face-remap-add-relative 'default 'fate-panel)
-  (face-remap-add-relative 'fringe 'fate-panel)
-  (face-remap-add-relative 'header-line 'fate-panel))
+  (face-remap-add-relative 'fringe 'fate-panel))
+
+(defvar doom-modeline-height)
+
+;; Bars.  The one at the top of a window says where its content is: the
+;; breadcrumb, the search, the tabs, the file under review.  It stays while
+;; that scrolls below it.  The one at the bottom, the mode line, says how the
+;; buffer stands.  Both are of one color and one height, and what is on in
+;; them is a chip.
+(defun fate/fit-bars (&rest _)
+  "Make the bars at the top of windows as tall as the mode line."
+  (when (and (display-graphic-p) (not fate-ui--doom-theme))
+    (let ((padding (round (* 0.3 (frame-char-height)))))
+      (setq doom-modeline-height (+ (frame-char-height) (* 2 padding)))
+      (dolist (face '(header-line tab-line))
+        (set-face-attribute
+         face nil :box `(:line-width (1 . ,padding)
+                         :color ,(face-background face nil 'default)))))))
+
+(add-hook 'window-setup-hook #'fate/fit-bars)
+(add-hook 'enable-theme-functions #'fate/fit-bars)
 
 (dolist (hook '(fate-rg-mode-hook fate-portfolio-view-mode-hook
                 lsp-bridge-ref-mode-hook help-mode-hook
@@ -192,7 +211,6 @@
   :hook (after-init . doom-modeline-mode)
   :custom
   (doom-modeline-buffer-file-name-style 'truncate-upto-project)
-  (doom-modeline-height (+ (frame-char-height) 22))
   (doom-modeline-bar-width 1)
   (doom-modeline-vcs-max-length 28)
   (doom-modeline-window-width-limit 70)

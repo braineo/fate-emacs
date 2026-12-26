@@ -19,7 +19,7 @@
      (bg-region   "#262e3d")
      (border      "#3c4047")
      (fg-main     "#e8ebf1")
-     (fg-quiet    "#acb3be")
+     (fg-quiet    "#bac1cc")
      (bg-added-faint   "#122519")
      (bg-removed-faint "#331516")))
   "The palette of `fate-slate'.")

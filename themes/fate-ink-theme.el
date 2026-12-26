@@ -19,7 +19,7 @@
      (bg-region   "#272e3b")
      (border      "#33353b")
      (fg-main     "#f4f5f8")
-     (fg-quiet    "#9fa6b1")))
+     (fg-quiet    "#a5acb7")))
   "The palette of `fate-ink'.")
 
 (defvar fate-ink-palette-overrides
