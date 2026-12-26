@@ -273,6 +273,15 @@ OWN goes first, then `fate-themes--shared'; Modus Vivendi has the rest."
     `(nerd-icons-lsilver ((,c :foreground ,fg-dim)))
     `(all-the-icons-silver ((,c :foreground ,fg-dim)))
     `(all-the-icons-lsilver ((,c :foreground ,fg-dim)))
+
+    ;; Dates: a chip is where one is, in time as well
+    `(calendar-month-header ((,c :inherit bold :background ,bg-bar :foreground ,fg-main)))
+    `(calendar-today ((,c :inherit bold :background ,bg-completion :foreground ,blue-cooler)))
+    `(org-date-selected ((,c :inherit fate-chip)))
+    `(org-agenda-date-today ((,c :inherit fate-chip)))
+    `(org-agenda-date-weekend-today ((,c :inherit fate-chip)))
+    `(org-agenda-current-time ((,c :inherit bold :foreground ,blue-cooler)))
+    `(secondary-selection ((,c :background ,bg-completion :foreground ,fg-main)))
     `(org-habit-ready-future-face ((,c :background ,bg-green-subtle :foreground ,fg-main)))
     `(org-habit-overdue-face ((,c :background ,bg-red-intense :foreground ,fg-main)))
     `(org-habit-alert-future-face ((,c :background ,bg-yellow-subtle :foreground ,fg-main)))

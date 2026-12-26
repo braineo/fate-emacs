@@ -190,6 +190,92 @@ Runs after `calendar-mark-holidays', i.e. on every redraw and on \\`x'."
             (append holiday-general-holidays calendar-holidays))))
   (with-current-buffer (calendar-get-buffer) (calendar-redraw)))
 
+;; The bar at the top says which months these are, what the colors of days
+;; mean and what one can do; the mode line is that of any other buffer.
+
+(defun fate-calendar--button (text command help &optional face)
+  "Return TEXT, in FACE, that calls COMMAND when clicked in the header line."
+  (propertize text 'face face 'help-echo (concat "mouse-1: " help)
+              'mouse-face 'mode-line-highlight
+              'local-map (let ((map (make-sparse-keymap)))
+                           (define-key map [header-line mouse-1]
+                                       (lambda (event)
+                                         (interactive "e")
+                                         (with-selected-window (posn-window (event-start event))
+                                           (call-interactively command))))
+                           map)))
+
+(defun fate-calendar--legend ()
+  "Return the names of the countries, each as its holidays are marked."
+  (concat
+   (mapconcat (pcase-lambda (`(,label ,name ,face))
+                (let ((hidden (member label fate-calendar-hidden-countries)))
+                  (fate-calendar--button
+                   name (lambda () (interactive) (fate-calendar-toggle-country label))
+                   (format "%s the holidays of %s" (if hidden "show" "hide") name)
+                   (if hidden '(:inherit shadow :strike-through t) face))))
+              '(("CN" "China" fate-calendar-cn-holiday)
+                ("JP" "Japan" fate-calendar-jp-holiday)
+                ("US" "US" holiday))
+              "  ")
+   (unless (member "CN" fate-calendar-hidden-countries)
+     (concat "  " (propertize "□ 上班" 'face '(:inherit fate-calendar-cn-workday :box nil)
+                              'help-echo "A working day in China to make up for a holiday")))))
+
+(defun fate-calendar--bar ()
+  "Return what the bar at the top of the calendar says."
+  (pcase-let* ((`(,m1 ,y1 ,m2 ,y2) (calendar-get-month-range))
+               (date (save-excursion (ignore-errors (calendar-cursor-to-nearest-date))))
+               (months (concat (calendar-month-name m1 t)
+                               (unless (= y1 y2) (format " %d" y1))
+                               (format " – %s %d" (calendar-month-name m2 t) y2)))
+               (keys (concat (fate-calendar--button ". today" #'calendar-goto-today
+                                                    "go to today" 'shadow)
+                             "  "
+                             (fate-calendar--button "o other" #'calendar-other-month
+                                                    "choose another month" 'shadow)
+                             "  "
+                             (fate-calendar--button "? info" #'calendar-goto-info-node
+                                                    "read about the calendar" 'shadow)
+                             " "))
+               (left (concat " " (fate-calendar--button "‹" #'calendar-scroll-right
+                                                        "previous month" 'shadow)
+                             " " (propertize months 'face 'bold) " "
+                             (fate-calendar--button "›" #'calendar-scroll-left
+                                                    "next month" 'shadow)
+                             (when date
+                               (concat (propertize " · " 'face 'shadow)
+                                       (calendar-date-string date t)))
+                             "    " (fate-calendar--legend))))
+    (if (> (+ (string-width left) (string-width keys) 2) (window-width))
+        left
+      (concat left
+              (propertize " " 'display `(space :align-to (- right ,(string-width keys))))
+              keys))))
+
+(defun fate-calendar--title (title)
+  "Have TITLE at the top of the window of a list, not between dashes below it."
+  (setq header-line-format
+        (concat " " (propertize (string-replace "%" "%%" (string-remove-suffix "%-" title))
+                                'face 'bold)))
+  (face-remap-add-relative 'default 'fate-panel)
+  (face-remap-add-relative 'fringe 'fate-panel))
+
+(defun fate-calendar--color-list (&rest _)
+  "Have the holidays stand out from their dates, in the color of their country."
+  (when-let* ((buffer (get-buffer holiday-buffer)))
+    (with-current-buffer buffer
+      (remove-overlays)
+      (save-excursion
+        (goto-char (point-min))
+        (while (re-search-forward "^\\([^:\n]+:\\) \\(\\[\\([A-Z]+\\)\\]\\)?" nil t)
+          (overlay-put (make-overlay (match-beginning 1) (match-end 1)) 'face 'shadow)
+          (when-let* ((label (match-string 3))
+                      (feed (seq-find (lambda (feed) (equal (nth 1 feed) label))
+                                      fate-calendar-feeds)))
+            (overlay-put (make-overlay (match-beginning 2) (match-end 2))
+                         'face (nth 3 feed))))))))
+
 (defun fate-calendar--toggle-description (label name)
   (format "%s %s" (if (member label fate-calendar-hidden-countries) "[ ]" "[x]") name))
 
@@ -199,6 +285,8 @@ Runs after `calendar-mark-holidays', i.e. on every redraw and on \\`x'."
   :defer t
   :custom
   (calendar-mark-holidays-flag t)
+  ;; `fate-calendar--bar' has what was there.
+  (calendar-mode-line-format nil)
   ;; nano-calendar look: month name on a full-width bar.
   (calendar-month-header
    '(let* ((s (format "%s %d" (calendar-month-name month) year))
@@ -215,17 +303,27 @@ Runs after `calendar-mark-holidays', i.e. on every redraw and on \\`x'."
   (calendar-today-visible . calendar-mark-today)
   ;; `calendar-mode' runs before the window is fitted, so the fit sees this.
   (calendar-mode . (lambda ()
+                     (setq header-line-format '(:eval (fate-calendar--bar)))
+                     ;; A line across three months says nothing.
+                     (setq-local global-hl-line-mode nil)
                      (text-scale-set 1.1)
                      (setq-local line-spacing 0.1)))
   :config
   (require 'holidays)
   (advice-add 'calendar-mark-holidays :after #'fate-calendar-mark-holidays)
+  (advice-add 'calendar-list-holidays :after #'fate-calendar--color-list)
+  (advice-add 'calendar-set-mode-line :before-until
+              (lambda (title) (unless buffer-file-name (fate-calendar--title title) t)))
   ;; Only US (general) holidays from Emacs; the feeds cover CN/JP.  Drops
   ;; the religious, Chinese and solar groups (e.g. a duplicate 春节).
   (setq calendar-holidays
         (append holiday-general-holidays '((fate-calendar-holiday-list))))
   (fate-calendar--load)
   (fate-calendar-update-holidays))
+
+;; The day one picks for Org shows over what else the day is.
+(with-eval-after-load 'org
+  (overlay-put org-date-ovl 'priority 20))
 
 (use-package casual-calendar
   :ensure nil
