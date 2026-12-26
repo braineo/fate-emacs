@@ -34,7 +34,7 @@
 (defconst fate-path-bar--separator (propertize " › " 'face 'shadow))
 
 (defvar-local fate-path-bar--path nil
-  "The file the bar is of, the path to it and its name.")
+  "The file the bar is of, the directories on the way to it and its name.")
 
 (defvar-local fate-path-bar--trail nil
   "Names of what point is in, from outside to inside.")
@@ -96,7 +96,7 @@
             (force-mode-line-update)))))))
 
 (defun fate-path-bar--make-path (file)
-  "Return the path to FILE from its project on and its name, for display."
+  "Return FILE, the directories to it from its project on, and its name."
   (let* ((root (and-let* (((not (file-remote-p file)))
                           (project (project-current)))
                  (expand-file-name (project-root project))))
@@ -105,18 +105,38 @@
                  (abbreviate-file-name file)))
          (parts (or (split-string path "/" t) '("/"))))
     (list file
-          (mapconcat (lambda (part)
-                       (concat (propertize part 'face 'shadow) fate-path-bar--separator))
-                     (butlast parts) "")
+          (butlast parts)
           (propertize (car (last parts)) 'help-echo (abbreviate-file-name file)))))
+
+(defun fate-path-bar--directories (directories width)
+  "Return DIRECTORIES for display in at most WIDTH columns.
+Those in the middle give way first: the project and what is next to the
+file say most.  In the end the project does, and then all."
+  (let* ((columns (lambda (parts)
+                    (apply #'+ (mapcar (lambda (part) (+ 3 (string-width part))) parts))))
+         (shown (if (<= (funcall columns directories) width)
+                    directories
+                  (let ((head (list (car directories) "…"))
+                        (tail (cddr directories)))
+                    (while (and tail (> (funcall columns (append head tail)) width))
+                      (pop tail))
+                    (unless tail
+                      (setq head (list "…")
+                            tail (last directories)))
+                    (append head tail)))))
+    (if (> (funcall columns shown) width)
+        ""
+      (mapconcat (lambda (part)
+                   (concat (propertize part 'face 'shadow) fate-path-bar--separator))
+                 shown ""))))
 
 (defun fate-path-bar--string ()
   "Return the bar of the selected window.
-Where that is too narrow for all, the directories give way."
+Where that is too narrow for all, directories give way."
   (let ((file (fate-path-bar--file)))
     (unless (equal (car fate-path-bar--path) file)
       (setq fate-path-bar--path (fate-path-bar--make-path file)))
-    (pcase-let* ((`(,_ ,path ,name) fate-path-bar--path)
+    (pcase-let* ((`(,_ ,directories ,name) fate-path-bar--path)
                  (breadcrumb (and (fate-path-bar--breadcrumb-p)
                                   (window-parameter
                                    nil 'lsp-bridge-breadcrumb--last-header-line)))
@@ -128,7 +148,7 @@ Where that is too narrow for all, the directories give way."
                            (string-width (or breadcrumb "")) 1)))
       (concat (propertize " " 'display '(space :align-to 0))
               ;; A header line treats % as a format character.
-              (string-replace "%" "%%" (concat (and (<= (string-width path) width) path)
+              (string-replace "%" "%%" (concat (fate-path-bar--directories directories width)
                                                name trail))))))
 
 (defun fate-path-bar--go-first ()

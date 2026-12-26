@@ -65,6 +65,24 @@
     (fate-path-bar-mode)
     (should (equal (fpb-test--bar) "a.org › One"))))
 
+(ert-deftest fpb-test-deep ()
+  "Of a deep path the middle gives way, then the project, then all."
+  (let* ((directories '("app" "src" "routes" "robot" "$id" "views"))
+         (bar (lambda (width)
+                (let ((text (substring-no-properties
+                             (fate-path-bar--directories directories width))))
+                  (should (<= (string-width text) width))
+                  text))))
+    (should (equal (funcall bar 99) "app › src › routes › robot › $id › views › "))
+    (should (equal (funcall bar 43) "app › src › routes › robot › $id › views › "))
+    (should (equal (funcall bar 42) "app › … › routes › robot › $id › views › "))
+    (should (equal (funcall bar 30) "app › … › $id › views › "))
+    (should (equal (funcall bar 18) "app › … › views › "))
+    (should (equal (funcall bar 17) "… › views › "))
+    (should (equal (funcall bar 11) ""))
+    (should (equal (fate-path-bar--directories nil 20) ""))
+    (should (equal (substring-no-properties (fate-path-bar--directories '("app") 3)) ""))))
+
 (ert-deftest fpb-test-turn-on ()
   "Files and directories get the bar, other buffers and header lines do not."
   (fpb-test--with-file "a.org" ""
