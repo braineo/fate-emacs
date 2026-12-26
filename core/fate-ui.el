@@ -109,9 +109,10 @@
   :init
   (add-to-list 'custom-theme-load-path (expand-file-name "themes" fate-directory))
   :config
-  (setopt modus-themes-to-toggle '(fate-ink fate-slate)
-        modus-themes-to-rotate (append '(fate-ink fate-slate) modus-themes-items)
-        modus-themes-headings '((0 . (1.5)) (1 . (1.35)) (2 . (1.15)) (t . (1.0)))
+  ;; Not `setopt', which warns that these two know no themes but those of Modus.
+  (setq modus-themes-to-toggle '(fate-ink fate-slate)
+        modus-themes-to-rotate (append '(fate-ink fate-slate) modus-themes-items))
+  (setopt modus-themes-headings '((0 . (1.5)) (1 . (1.35)) (2 . (1.15)) (t . (1.0)))
         modus-themes-italic-constructs t
         ;; also makes completion matches and prompts bold
         modus-themes-bold-constructs t)
@@ -166,6 +167,9 @@
       (setopt highlight-parentheses-colors (fate/parentheses-colors))))
 
   (add-hook 'modus-themes-after-load-theme-hook #'fate/modus-themes-custom-faces)
+  ;; Modus knows of a theme once it is loaded, and toggles none but those.
+  (dolist (theme '(fate-ink fate-slate))
+    (load-theme theme t t))
   (modus-themes-load-theme (or fate/theme 'fate-ink)))
 
 ;; Menus end at the echo area, which needs no line of its own above it.
