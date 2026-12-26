@@ -9,10 +9,13 @@
 ;; package they style is styled here as well, plus the faces of what they do
 ;; not know: lsp-bridge, acm, codediff and the packages in user-lisp/.
 ;;
-;; The colours follow three rules:
+;; The colours follow four rules:
 ;;
 ;; - Blue is for "here" and "on": cursor, prompt, matches, headings, keys.
-;;   Red, yellow and green only say how something stands.
+;;   Red and green only say how something stands.
+;; - Yellow is for what a thing is: types, and identifiers such as the hash of
+;;   a commit.  It is softer than the yellow of warnings, which are waves or
+;;   icons besides.  Behind text it is the match one is at, among those in blue.
 ;; - Every foreground has a contrast of 7:1 or more (WCAG AAA) on every
 ;;   background that text gets, the diffs and the selection included.
 ;;   .github/test-fate-themes.el holds them to it.
@@ -59,6 +62,8 @@
     (cyan-intense "#00eff0")
     (rust "#ffa68c")
     (gold "#e4b47f")
+    (yellow-soft "#eccb7a")
+    (orange "#f7ad6c")
     (olive "#a7c97a")
     (slate "#8cc6d6")
     (indigo "#b0bafc")
@@ -138,7 +143,7 @@
     (cursor blue-cooler)
     (keybind blue-cooler)
     (name magenta)
-    (identifier cyan-faint)
+    (identifier yellow-soft)
     (fg-prompt blue-cooler)
     (fg-link blue-cooler)
     (underline-link border)
@@ -170,8 +175,8 @@
     ;; Code
     (builtin magenta)
     (comment fg-dim)
-    (constant gold)
-    (number gold)
+    (constant orange)
+    (number orange)
     (docstring fg-dim)
     (docmarkup magenta-cooler)
     (fnname magenta)
@@ -184,12 +189,12 @@
     (escape magenta)
     (regexp string)
     (property-use fg-main)
-    (type cyan-faint)
+    (type yellow-soft)
     (variable cyan)
     (variable-use fg-main)
 
     ;; Search
-    (bg-search-current bg-cyan-intense)
+    (bg-search-current bg-yellow-intense)
     (bg-search-lazy bg-hover)
     (bg-search-static bg-hover)
     (bg-search-replace bg-red-intense)
@@ -198,7 +203,7 @@
     (fg-heading-1 blue-cooler)
     (fg-heading-0 fg-main)
     (fg-heading-2 magenta-cooler)
-    (fg-heading-3 cyan-faint)
+    (fg-heading-3 yellow-soft)
     (fg-heading-4 green-faint)
     (fg-heading-5 fg-dim)
     (fg-prose-code cyan)
@@ -258,7 +263,7 @@
     ((:foreground ,fg-dim) aw-background-face org-roam-dim focus-unfocused
      markup-meta-hide-face)
 
-    ;; Icons of files are many, and yellow is for warnings
+    ;; Icons of files are many, and would drown the yellow that means something
     ((:foreground ,fg-dim) nerd-icons-yellow nerd-icons-lyellow nerd-icons-dyellow
      nerd-icons-silver nerd-icons-lsilver all-the-icons-silver all-the-icons-lsilver)
 
