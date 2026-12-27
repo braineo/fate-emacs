@@ -26,11 +26,27 @@
 
 
 (defvar fate/emacs-hints
-  '("Start and finish recording keyboard macros: C-x (, C-x )"
-    "Enable edit mode in occur mode: `e` (occur-edit-mode)"
-    "Start wgrep in embark export: C-c C-p"
-    "Open file in Hexl mode: M-x hexl-find-file")
-   "Hints to show on dashboard footer.")
+  '("Start and finish recording keyboard macros: \\`C-x (', \\`C-x )'"
+    "Enable edit mode in occur mode: \\`e' (occur-edit-mode)"
+    "Start wgrep in embark export: \\`C-c C-p'"
+    "Open file in Hexl mode: \\`M-x hexl-find-file'"
+    "Do more with the thing at point or a candidate: \\`s-.'"
+    "Case, alignment, highlights, world time and more: \\`M-m'"
+    "Restore the windows that \\`C-x 1' closed: \\`C-x 1' again"
+    "Go back to an earlier place in any file: \\`M-g k'"
+    "Jump to a symbol in any open file of the project: \\`M-g I'"
+    "Show only the lines that match: \\`M-s u', all again: \\`C-u M-s u'"
+    "Pick a TODO of the project, with preview: \\`M-s t'"
+    "Replace across files, with preview: \\`M-x fate/rg'"
+    "Copy the permanent link of this line: \\`M-w p'"
+    "Copy the region as a code block for GitHub: \\`C-c w g'"
+    "Rename files by editing their names in dired: \\`C-x C-q'"
+    "Regex cheat sheet during isearch: \\`C-c C-h'"
+    "Run an earlier keyboard macro: \\`C-c k'"
+    "Review a pull request from magit: \\`C-c C-d'"
+    "Review your own changes before a push: \\`M-x fate/review-local'")
+   "Hints to show at the bottom of the landing page.
+Keys are marked up as in a docstring.")
 
 
 
