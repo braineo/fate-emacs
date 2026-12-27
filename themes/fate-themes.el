@@ -13,7 +13,8 @@
 ;;
 ;; - Blue is for "here" and "on": cursor, prompt, matches, headings, keys.
 ;;   Red and green only say how something stands.
-;; - Yellow is an accent, for what is short and seldom: numbers, constants, the
+;; - Yellow is an accent, for what the language gives: numbers, constants,
+;;   builtins and the preprocessor, some of which any code has; and for the
 ;;   hash of a commit.  Not for types, which are everywhere in typed code.  It
 ;;   is softer than the yellow of warnings, which are waves or icons besides.
 ;;   Behind text it is the match one is at, among those in blue.
@@ -174,7 +175,7 @@
     (underline-spell "#e472dc")
 
     ;; Code
-    (builtin magenta)
+    (builtin yellow-soft)
     (comment fg-dim)
     (constant yellow-soft)
     (number yellow-soft)
@@ -183,7 +184,7 @@
     (fnname magenta)
     (fnname-call magenta)
     (keyword magenta-cooler)
-    (preprocessor magenta-cooler)
+    (preprocessor yellow-soft)
     (property cyan)
     (rx-construct cyan)
     (string green-faint)
@@ -229,6 +230,8 @@
     ((:foreground ,builtin) font-lock-builtin-face)
     ((:foreground ,fg-dim) font-lock-misc-punctuation-face)
     ((:background ,bg-red-subtle) trailing-whitespace)
+    ;; Not as constants: they are half of any XML
+    ((:foreground ,string) nxml-attribute-value)
 
     ;; Chrome
     ((:background ,bg-bar :foreground ,fg-main) mode-line)
