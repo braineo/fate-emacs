@@ -88,9 +88,7 @@ its popup past the first lines."
 (defun fate/enable-jinx ()
   "Enable jinx only for writing modes."
   (unless (member major-mode '(yaml-ts-mode toml-ts-mode nxml-mode))
-    (condition-case err
-        (jinx-mode)
-      (error (display-warning 'jinx (error-message-string err) :error)))))
+    (jinx-mode)))
 
 (use-package jinx
   :hook ((markdown-ts-mode markdown-mode text-mode) . fate/enable-jinx)
