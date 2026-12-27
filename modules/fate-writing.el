@@ -85,25 +85,12 @@ its popup past the first lines."
 (use-package etaf-md
   :commands (etaf-md-open etaf-md-preview))
 
-(defvar fate--jinx-failed nil
-  "Whether jinx could not start, as when its module does not compile.")
-
 (defun fate/enable-jinx ()
-  "Enable jinx only for writing modes.
-Warn when it can not start, but only once, and without an error: that
-would stop the hook, and the file would open without highlighting."
-  (unless (or fate--jinx-failed
-              (member major-mode '(yaml-ts-mode toml-ts-mode nxml-mode)))
-    (condition-case-unless-debug err
+  "Enable jinx only for writing modes."
+  (unless (member major-mode '(yaml-ts-mode toml-ts-mode nxml-mode))
+    (condition-case err
         (jinx-mode)
-      (error
-       (setq fate--jinx-failed t)
-       (jinx-mode -1)
-       (display-warning 'jinx
-                        (format "No spell checking: %s.
-Run `make prepare', which installs what jinx needs, and restart Emacs."
-                                (error-message-string err))
-                        :error)))))
+      (error (display-warning 'jinx (error-message-string err) :error)))))
 
 (use-package jinx
   :hook ((markdown-ts-mode markdown-mode text-mode) . fate/enable-jinx)

@@ -36,20 +36,18 @@
 (require 'fate-langs)
 (require 'fate-python)
 (require 'fate-web)
+(require 'fate-assist)
 (require 'fate-writing)
 (require 'fate-flycheck)
 (require 'fate-lsp)
-(require 'fate-assist)
 (require 'fate-transient)
 (require 'fate-docker)
-(require 'fate-calendar)
+(with-eval-after-load 'calendar (require 'fate-calendar))
 
 (when IS-MAC
   (require 'fate-macos))
 
-;; With all packages there at last, see early-init.el.
-(when (and fate-first-start (fboundp 'prepare-user-lisp))
-  (prepare-user-lisp))
+(unless user-lisp-auto-scrape (prepare-user-lisp))
 
 (provide 'init)
 ;;; init.el ends here

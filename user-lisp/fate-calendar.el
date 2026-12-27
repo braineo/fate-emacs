@@ -12,40 +12,14 @@
 
 (require 'cl-lib)
 (require 'time-date)
-;; calendar, holidays and icalendar-parser load lazily (see `use-package
-;; calendar' and `fate-calendar--feed'); the macros are compile-time only.
-(eval-when-compile
-  (require 'icalendar-parser)           ; the macros check its types while expanding
-  (require 'icalendar-macs))
-
-(use-package plz :defer t)
-(declare-function plz "plz")
-(declare-function plz-error-curl-error "plz" t t)
-(declare-function plz-error-message "plz" t t)
-(declare-function plz-error-response "plz" t t)
-(declare-function plz-response-status "plz" t t)
-(declare-function calendar-cursor-to-nearest-date "cal-move")
-(declare-function calendar-cursor-to-visible-date "cal-move")
-(declare-function calendar-date-string "calendar")
-(declare-function calendar-get-buffer "calendar")
-(declare-function calendar-get-month-range "calendar")
-(declare-function calendar-goto-today "cal-move")
-(declare-function calendar-gregorian-from-absolute "calendar")
-(declare-function calendar-month-name "calendar")
-(declare-function calendar-redraw "calendar")
-(declare-function calendar-goto-info-node "calendar")
-(declare-function calendar-other-month "calendar")
-(declare-function calendar-scroll-left "cal-move")
-(declare-function calendar-scroll-right "cal-move")
-(declare-function holiday-filter-visible-calendar "holidays")
-(declare-function icalendar-parse "icalendar-parser")
-(declare-function icalendar-ast-node-children-of "icalendar-ast")
-(declare-function icalendar-ast-node-first-child-of "icalendar-ast")
-(declare-function icalendar-ast-node-p "icalendar-ast")
-(declare-function icalendar-ast-node-type "icalendar-ast")
+(require 'calendar)
+(require 'cal-move)
+(require 'holidays)
+(require 'icalendar-parser)
+(require 'icalendar-macs)
+(require 'plz)
 (declare-function fate/panel-background "fate-ui")
 (defvar fate-cache-directory)
-(defvar calendar-holidays)
 (defvar org-date-ovl)
 
 (defface fate-calendar-cn-holiday
@@ -137,8 +111,7 @@ next to the .ics and reused until the .ics is re-downloaded or FEED changes."
                            (insert-file-contents eld)
                            (ignore-errors (read (current-buffer))))))
              (and (equal (car cached) feed) (cdr cached)))))
-     (t (require 'icalendar-parser)
-        (let ((entries (fate-calendar--parse ics label filter)))
+     (t (let ((entries (fate-calendar--parse ics label filter)))
           (with-temp-file eld
             (let ((print-length nil) (print-level nil))
               (prin1 (cons feed entries) (current-buffer))))
@@ -155,7 +128,6 @@ next to the .ics and reused until the .ics is re-downloaded or FEED changes."
 (defun fate-calendar-update-holidays (&optional force)
   "Download holiday feeds older than 30 days (all of them with FORCE)."
   (interactive (list t))
-  (require 'plz)
   (pcase-dolist (`(,name ,_ ,url . ,_) fate-calendar-feeds)
     (let ((file (fate-calendar--cache-file name)))
       (when (or force
@@ -335,7 +307,6 @@ Runs after `calendar-mark-holidays', i.e. on every redraw and on \\`x'."
                      (text-scale-set 1.1)
                      (setq-local line-spacing 0.1)))
   :config
-  (require 'holidays)
   (advice-add 'calendar-mark-holidays :after #'fate-calendar-mark-holidays)
   (advice-add 'calendar-list-holidays :after #'fate-calendar--color-list)
   (advice-add 'calendar-set-mode-line :before-until
