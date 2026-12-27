@@ -23,8 +23,7 @@
 (require 'cl-lib)
 (require 'color)
 (require 'thingatpt)
-(use-package plz)
-(declare-function plz "plz")
+(require 'plz)
 
 ;;; Options and data
 
