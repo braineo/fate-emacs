@@ -41,7 +41,7 @@
 
    ["Assistant"
      ("s" "Search Engine" engine-transient)
-     ("a" "GPT" gptel-menu)]
+     ("a" "Agents" fate/agents)]
 
    ["Tools"
     ("w" "World Time" fate/worldtime)

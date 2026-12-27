@@ -32,6 +32,7 @@ Besides the third-party packages, the configuration ships its own, in `user-lisp
 | `fate/rg`             | Project search and replace panel like VS Code's, driven by ripgrep, the replacement previewed inline        |
 | `fate-portfolio-mode` | Live panel beside an Org roadmap: owners, effort, health and deadlines of each initiative                   |
 | `fate-prose`          | Grammar checking in Markdown and Org through flycheck, by a local model, or by the system checker on macOS. |
+| `fate/agents`         | The Claude sessions of this machine, and an alert when one needs you or is done. `M-m a`. Linux only        |
 | `fate/currency`       | Currency converter with rate charts                                                                         |
 | `fate/worldtime`      | Compare time zones side by side                                                                             |
 | `fate-calendar`       | China and Japan public holidays, and China's make-up working days, in the calendar                          |

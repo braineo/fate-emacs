@@ -32,6 +32,7 @@
     "Open file in Hexl mode: \\`M-x hexl-find-file'"
     "Do more with the thing at point or a candidate: \\`s-.'"
     "Case, alignment, highlights, world time and more: \\`M-m'"
+    "See which Claude sessions need you: \\`M-m a'"
     "Restore the windows that \\`C-x 1' closed: \\`C-x 1' again"
     "Go back to an earlier place in any file: \\`M-g k'"
     "Jump to a symbol in any open file of the project: \\`M-g I'"
