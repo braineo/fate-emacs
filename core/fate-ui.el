@@ -50,8 +50,7 @@
   (setq-local line-spacing '(0.1 . 0.1)))
 
 (dolist (hook '(prog-mode-hook text-mode-hook conf-mode-hook magit-mode-hook
-                dired-mode-hook help-mode-hook helpful-mode-hook
-                dashboard-mode-hook))
+                dired-mode-hook help-mode-hook helpful-mode-hook))
   (add-hook hook #'fate/roomy-lines))
 
 (when IS-MAC
@@ -259,95 +258,12 @@ Make the fringes as wide as a character, for the text to be in line."
                                  text)))))
       (setq doom-modeline--flycheck text))))
 
-(defface fate-logo-name '((t :inherit shadow :height 1.3))
-  "The name below the logo.")
-
-(use-package dashboard
-  :custom
-  (dashboard-center-content t)
-  (dashboard-item-names '(("Recent Files:" . "Recent files")
-                          ("Projects:" . "Projects")))
-  (dashboard-heading-shorcut-format "  %s")
-  (dashboard-set-file-icons t)
-  (dashboard-projects-switch-function 'find-file)
-  (dashboard-icon-type 'nerd-icons)
-  (dashboard-projects-backend 'projectile)
-  (dashboard-footer-messages fate/emacs-hints)
-  (dashboard-items '((recents  . 10)
-                     (projects . 10)))
-  :config
-  (defun fate/dashboard-insert-logo ()
-    "Insert the logo, some way down the window, and the name below it."
-    (insert (make-string (max 1 (/ (- (window-height) 32) 3)) ?\n))
-    (when (and (display-graphic-p) (image-type-available-p 'svg))
-      (let ((logo (fate-logo)))
-        (insert (propertize " " 'display
-                            `(space :align-to (- center (0.5 . ,logo))))
-                (propertize " " 'display logo)
-                "\n\n")))
-    (dashboard-insert-center (propertize "f a t e" 'face 'fate-logo-name))
-    (insert "\n\n"))
-
-  (defun fate/dashboard-goto-first ()
-    "Start out on the first recent file, past the space above it."
-    (when (and (bobp) (dashboard--goto-section 'recents))
-      (when-let* ((window (get-buffer-window)))
-        (set-window-point window (point)))))
-
-  (defun fate/dashboard-line ()
-    "Return where the item at point is, for `hl-line-range-function'."
-    (save-excursion
-      (let ((end (pos-eol)))
-        (back-to-indentation)
-        (if (get-char-property (point) 'button)
-            (cons (max (pos-bol) (1- (point))) end)
-          (cons end end)))))
-
-  (defun fate/dashboard-finish ()
-    "Have the name of each file stand out from where it is, and go to the first."
-    (setq-local hl-line-range-function #'fate/dashboard-line)
-    (save-excursion
-      (goto-char (point-min))
-      (while (re-search-forward "[~/][^ \n]*/\\([^/ \n]+\\)$" nil t)
-        (let ((ov (make-overlay (match-beginning 0) (match-beginning 1))))
-          (overlay-put ov 'evaporate t)
-          (overlay-put ov 'face 'shadow))))
-    (fate/dashboard-goto-first))
-
-  ;; The mode comes last, once all is inserted.
-  (add-hook 'dashboard-mode-hook #'fate/dashboard-finish)
-  (add-hook 'dashboard-after-initialize-hook #'fate/dashboard-goto-first)
-
-  (setq dashboard-startupify-list '(fate/dashboard-insert-logo
-                                    dashboard-insert-navigator
-                                    dashboard-insert-newline
-                                    dashboard-insert-items
-                                    dashboard-insert-newline
-                                    dashboard-insert-init-info
-                                    dashboard-insert-newline
-                                    dashboard-insert-footer)
-
-        ;; Format: "(icon title help action face prefix suffix)"
-        dashboard-navigator-buttons
-        (list
-         (cl-loop
-          for ((icon title help command) . more) on
-          `((,(nerd-icons-codicon "nf-cod-folder") "Projects" "Switch to a project"
-             projectile-switch-project)
-            (,(nerd-icons-codicon "nf-cod-search") "Search" "Search a directory"
-             consult-ripgrep)
-            (,(nerd-icons-codicon "nf-cod-settings_gear") "Settings"
-             "Open the settings of Fate Emacs"
-             ,(lambda () (interactive) (find-file custom-file)))
-            (,(nerd-icons-codicon "nf-cod-github") "Homepage" "Browse homepage"
-             ,(lambda () (interactive) (browse-url FATE-HOME)))
-            (,(nerd-icons-mdicon "nf-md-update") "Update" "Update Fate Emacs"
-             fate/update-configuration))
-          collect (let ((command command))
-                    (list (and (display-graphic-p) icon) title help
-                          (lambda (&rest _) (call-interactively command))
-                          nil "" (if more "    " ""))))))
-  (dashboard-setup-startup-hook))
+;; Emacs starts on `fate-landing', unless it was given something to open.
+(add-hook 'emacs-startup-hook
+          (lambda ()
+            (when (equal (buffer-name) "*scratch*")
+              (fate-landing)))
+          90) ; once recentf is there
 
 (use-package nerd-icons)
 

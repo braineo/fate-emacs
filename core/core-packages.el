@@ -61,13 +61,16 @@
   (add-hook 'after-init-hook 'benchmark-init/deactivate))
 
 (defun fate/update-configuration ()
-  "Update packages and configure repository."
-  (when (executable-find "git")
-    (message "Pulling configuration update from git")
-    (let ((default-directory fate-directory))
-      (call-process "git" nil nil t "pull")))
-  (message "Upgrading packages")
-  (package-upgrade-all))
+  "Pull the configuration with git, then upgrade the packages."
+  (interactive)
+  (message "Pulling configuration update from git")
+  (let ((default-directory fate-directory))
+    (with-temp-buffer
+      ;; Packages can be upgraded all the same, as on a branch of one's own
+      (unless (eq 0 (process-file "git" nil t nil "pull" "--ff-only"))
+        (display-warning 'fate (format "Configuration not updated: %s"
+                                       (string-trim (buffer-string)))))))
+  (package-upgrade-all t))
 
 
 ;; For user-lisp/

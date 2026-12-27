@@ -99,7 +99,9 @@
   :custom
   (projectile-sort-order 'recentf)
   (projectile-switch-project-action 'projectile-vc)
-  (projectile-auto-cleanup-known-projects t))
+  (projectile-auto-cleanup-known-projects t)
+  (projectile-ignored-project-function
+   (lambda (root) (file-in-directory-p root temporary-file-directory))))
 
 (use-package recentf
   :hook

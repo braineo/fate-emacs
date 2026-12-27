@@ -348,10 +348,7 @@
     ((:foreground ,err) lsp-bridge-kill-mode-line)
 
     ;; Start page
-    ((:inherit bold :foreground ,blue-cooler) dashboard-heading)
-    ((:foreground ,blue-cooler) dashboard-navigator)
-    ((:foreground ,fg-dim) dashboard-no-items-face)
-    ((:inherit italic :foreground ,fg-dim) dashboard-footer-face)
+    ((:inherit bold :foreground ,blue-cooler) fate-landing-heading fate-landing-key)
 
     ;; Dimmed, yet to be read
     ((:foreground ,fg-dim) aw-background-face org-roam-dim focus-unfocused
