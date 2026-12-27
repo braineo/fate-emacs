@@ -16,8 +16,9 @@
 ;;   Red and green only say how something stands.
 ;; - Yellow is an accent, for what the language gives: numbers, constants,
 ;;   builtins and the preprocessor, some of which any code has; and for the
-;;   hash of a commit.  On a light background, 7:1 makes it a brown.  Not for types, which are everywhere in typed code.  It
+;;   hash of a commit.  Not for types, which are everywhere in typed code.  It
 ;;   is softer than the yellow of warnings, which are waves or icons besides.
+;;   On a light background it is a brown, to be legible.
 ;;   Behind text it is the match one is at, among those in blue.
 ;; - Every foreground has a contrast of 7:1 or more (WCAG AAA) on every
 ;;   background that text gets, the diffs and the selection included.
@@ -93,25 +94,23 @@
     (bg-blue-nuanced "#101c2c")
     (bg-magenta-nuanced "#241625")
     (bg-cyan-nuanced "#042026")
-    (bg-completion "#202c46")
-    (bg-hover "#2c3d5d")
-    (bg-hover-secondary "#3a223b")
-    (bg-added "#0f2a1a")
-    (bg-added-faint "#0a1d12")
-    (bg-added-refine "#0f3620")
-    (bg-added-fringe "#349d62")
-    (bg-changed "#182d47")
-    (bg-changed-faint "#101c2c")
-    (bg-changed-refine "#2c3d5d")
-    (bg-changed-fringe "#478ebc")
-    (bg-removed "#33141a")
-    (bg-removed-faint "#2a0d0f")
-    (bg-removed-refine "#51151c")
-    (bg-removed-fringe "#ce5057")
-    (bg-paren-match "#2c3d5d")
+    (bg-completion       "#202c46")
+    (bg-hover            "#2c3d5d")
+    (bg-hover-secondary  "#3a223b")
+    (bg-added            "#0f2a1a")
+    (bg-added-faint      "#0a1d12")
+    (bg-added-refine     "#0f3620")
+    (bg-changed          "#182d47")
+    (bg-changed-faint    "#101c2c")
+    (bg-changed-refine   "#2c3d5d")
+    (bg-removed          "#33141a")
+    (bg-removed-faint    "#2a0d0f")
+    (bg-removed-refine   "#51151c")
+    (bg-paren-match      "#2c3d5d")
     (bg-paren-expression "#241625")
 
-    ;; Marks under text
+    ;; Marks under text.  lsp-bridge writes its tooltips in these colors, so
+    ;; they have to be legible.
     (underline-err "#ff525b")
     (underline-warning "#e8cf23")
     (underline-note "#30aff8")
@@ -186,31 +185,31 @@
     (bg-added "#d5f5de")
     (bg-added-faint "#e1f8e8")
     (bg-added-refine "#baefc4")
-    (bg-added-fringe "#349d62")
     (bg-changed "#d9eafc")
     (bg-changed-faint "#e5f1fc")
     (bg-changed-refine "#c1dcfa")
-    (bg-changed-fringe "#478ebc")
     (bg-removed "#fee2e1")
     (bg-removed-faint "#feeaea")
     (bg-removed-refine "#fed4d4")
-    (bg-removed-fringe "#ce5057")
     (bg-paren-match "#b7d4f9")
     (bg-paren-expression "#f5e8f8")
 
     ;; Marks under text
-    (underline-err "#d3202f")
-    (underline-warning "#a87900")
-    (underline-note "#0a7fc4")
-    (underline-spell "#b832b0"))
+    (underline-err red-cooler)
+    (underline-warning yellow)
+    (underline-note blue-cooler)
+    (underline-spell magenta))
   "The colors of the light Fate themes.")
 
 (defconst fate-themes--shared
   '(;; Diffs
+    (bg-added-fringe     "#349d62")
     (fg-added            green)
     (fg-added-intense    green)
+    (bg-changed-fringe   "#478ebc")
     (fg-changed          fg-main)
     (fg-changed-intense  blue-cooler)
+    (bg-removed-fringe   "#ce5057")
     (fg-removed          red-cooler)
     (fg-removed-intense  red-cooler)
     (fg-alt              cyan-faint)
