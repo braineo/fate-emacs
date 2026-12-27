@@ -72,7 +72,7 @@
   (shackle-rules
     ;;   :regexp     :select  :custom  :inhibit-window-quit :ignore :other :popup :align :size :frame
     '((flycheck-error-list-mode  :select nil :size 0.2   :align bottom)
-      (("*Compile-Log*" "*Messages*" "*Warnings*") :select nil :size 0.1 :align bottom)
+      (("*Compile-Log*" "*Messages*" "*Warnings*") :select nil :size 6 :align bottom)
       (calendar-mode :select t :size 0.2 :align bottom)
       ((help-mode helpful-mode)  :select t :size 80 :align right)
       ("*fate-rg*"               :select t :size 0.35 :align right))))
