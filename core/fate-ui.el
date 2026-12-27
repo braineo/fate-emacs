@@ -262,25 +262,6 @@ Make the fringes as wide as a character, for the text to be in line."
 (defface fate-logo-name '((t :inherit shadow :height 1.3))
   "The name below the logo.")
 
-(defun fate/logo (size)
-  "Return the logo as an image SIZE pixels tall, in the colors of the theme.
-Three blades turn around a point."
-  (cl-flet ((color (face) (or (face-foreground face nil t) "#888888")))
-    (create-image
-     (concat
-      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'>"
-      (cl-loop for (from to) on '(link font-lock-keyword-face
-                                       font-lock-function-name-face link)
-               for angle from 0 by 120
-               while to concat
-               (format "<linearGradient id='b%d' x1='0' y1='1' x2='1' y2='0'>
-<stop offset='0' stop-color='%s'/><stop offset='1' stop-color='%s'/></linearGradient>
-<path transform='rotate(%d 100 100)' fill='url(#b%d)'
- d='M100 82 C96 52 108 24 140 6 C136 40 146 66 118 90 C113 85 107 82 100 82 Z'/>"
-                       angle (color from) (color to) angle angle))
-      (format "<circle cx='100' cy='100' r='8' fill='%s'/></svg>" (color 'default)))
-     'svg t :height size :scale 1 :ascent 'center)))
-
 (use-package dashboard
   :custom
   (dashboard-center-content t)
@@ -299,7 +280,9 @@ Three blades turn around a point."
     "Insert the logo, some way down the window, and the name below it."
     (insert (make-string (max 1 (/ (- (window-height) 32) 3)) ?\n))
     (when (and (display-graphic-p) (image-type-available-p 'svg))
-      (let ((logo (fate/logo (* 7 (frame-char-height)))))
+      (let ((logo (create-image (expand-file-name "asset/fate-logo.svg" fate-directory)
+                                'svg nil :height (* 7 (frame-char-height))
+                                :scale 1 :ascent 'center)))
         (insert (propertize " " 'display
                             `(space :align-to (- center (0.5 . ,logo))))
                 (propertize " " 'display logo)
