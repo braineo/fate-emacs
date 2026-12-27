@@ -40,11 +40,11 @@
 ;; highlight the current line
 (global-hl-line-mode t)
 
-;; A line between windows side by side, wide enough to be seen and dragged.
-;; Of windows on top of each other the bars show where one ends.
-(setopt window-divider-default-places (if fate-ui--doom-theme t 'right-only)
-        window-divider-default-bottom-width 1
-        window-divider-default-right-width (if fate-ui--doom-theme 1 3)
+;; A gap between windows, which keeps the mode line of one off the bar at the
+;; top of the one below, and is wide enough to be dragged.
+(setopt window-divider-default-places t
+        window-divider-default-bottom-width (if fate-ui--doom-theme 1 8)
+        window-divider-default-right-width (if fate-ui--doom-theme 1 8)
         window-combination-resize t)
 (window-divider-mode)
 
@@ -160,10 +160,10 @@
         `(acm-frame-default-face ((,c :background ,bg-dim :foreground ,fg-main)))
         `(acm-frame-border-face ((,c :background ,border)))
         `(acm-frame-select-face ((,c :background ,bg-completion :foreground ,fg-main)))
-        ;; The line between windows is one with the bars
-        `(window-divider ((,c :foreground ,bg-mode-line-active)))
-        `(window-divider-first-pixel ((,c :foreground ,bg-mode-line-active)))
-        `(window-divider-last-pixel ((,c :foreground ,bg-mode-line-active)))
+        ;; The gap between windows is one with their background
+        `(window-divider ((,c :foreground ,bg-main)))
+        `(window-divider-first-pixel ((,c :foreground ,bg-main)))
+        `(window-divider-last-pixel ((,c :foreground ,bg-main)))
         ;; A thin bar, see `fate-diff-hl-bar'
         `(diff-hl-insert ((,c :foreground ,bg-added-fringe :background ,fringe)))
         `(diff-hl-delete ((,c :foreground ,bg-removed-fringe :background ,fringe)))
