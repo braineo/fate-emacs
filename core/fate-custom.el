@@ -40,7 +40,8 @@
 
 (defcustom fate/theme
   'fate-ink
-  "Theme to load: `fate-ink', `fate-slate', a Modus theme or a doom theme.
+  "Theme to load: `fate-ink' or `fate-slate', which are dark, `fate-paper' or
+`fate-mist', which are light, or a Modus theme.
 Nil means `fate-ink'."
   :group 'fate
   :type '(choice (const nil) symbol))

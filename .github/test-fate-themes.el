@@ -10,7 +10,7 @@
 
 (defconst fth-test--usable (require 'modus-themes nil t))
 
-(defconst fth-test--themes '(fate-ink fate-slate))
+(defconst fth-test--themes '(fate-ink fate-slate fate-paper fate-mist))
 
 (when fth-test--usable
   (add-to-list 'custom-theme-load-path

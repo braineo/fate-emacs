@@ -249,11 +249,9 @@ selected column, WIDTH the label column width."
                                       'face 'fate-worldtime-neutral))))
          (timestr (propertize (format-time-string "%a %F %H:%M" fate-worldtime--ref zone)
                               'face 'fate-worldtime-time))
-         ;; A face list merges earlier-wins per attribute.  Put `home' first
-         ;; so its foreground shows through, while `selected' (which only adds
-         ;; a background via `highlight') still supplies the highlight.
-         (labelface (append (and home-p '(fate-worldtime-home))
-                            (and base-p '(fate-worldtime-selected))
+         ;; The first face wins: `selected' has a text color for its background.
+         (labelface (append (and base-p '(fate-worldtime-selected))
+                            (and home-p '(fate-worldtime-home))
                             (and (not home-p) (not base-p) '(fate-worldtime-label)))))
     ;; Header line.
     (insert (format "%s %s %-5s %-6s %s\n"

@@ -17,10 +17,6 @@
 (eval-when-compile
  (require 'core-load-paths))
 
-(defconst fate-ui--doom-theme
-  (and fate/theme (string-prefix-p "doom-" (symbol-name fate/theme)))
-  "Whether `fate/theme' is one of the doom themes.")
-
 ;; Minimal UI: menu/tool/scroll bars are disabled in early-init.el
 
 ;; the blinking cursor is nothing, but an annoyance
@@ -40,11 +36,11 @@
 ;; highlight the current line
 (global-hl-line-mode t)
 
-;; A line between windows side by side, wide enough to be seen and dragged.
-;; Of windows on top of each other the bars show where one ends.
-(setopt window-divider-default-places (if fate-ui--doom-theme t 'right-only)
-        window-divider-default-bottom-width 1
-        window-divider-default-right-width (if fate-ui--doom-theme 1 3)
+;; A gap between windows, which keeps the mode line of one off the bar at the
+;; top of the one below, and is wide enough to be dragged.
+(setopt window-divider-default-places t
+        window-divider-default-bottom-width 8
+        window-divider-default-right-width 8
         window-combination-resize t)
 (window-divider-mode)
 
@@ -53,42 +49,16 @@
   "Spread the lines of this buffer, the text in the middle of each."
   (setq-local line-spacing '(0.1 . 0.1)))
 
-(unless fate-ui--doom-theme
-  (dolist (hook '(prog-mode-hook text-mode-hook conf-mode-hook magit-mode-hook
-                  dired-mode-hook help-mode-hook helpful-mode-hook
-                  dashboard-mode-hook))
-    (add-hook hook #'fate/roomy-lines)))
+(dolist (hook '(prog-mode-hook text-mode-hook conf-mode-hook magit-mode-hook
+                dired-mode-hook help-mode-hook helpful-mode-hook
+                dashboard-mode-hook))
+  (add-hook hook #'fate/roomy-lines))
 
 (when IS-MAC
   (add-to-list 'default-frame-alist '(ns-transparent-titlebar . t))
   (add-to-list 'default-frame-alist '(ns-appearance . dark)))
 
 ;; Theme
-(use-package doom-themes
-  :if fate-ui--doom-theme
-  :config
-  (load-theme fate/theme t)
-  ;; new font-lock since 29.1 for tree sitter
-  (custom-theme-set-faces
-    fate/theme
-    ;; '(font-lock-bracket-face) ;; punctuation
-    ;; '(font-lock-delimiter-face) ;; punctuation
-    '(font-lock-escape-face ((t (:inherit font-lock-keyword-face))))
-    ;; '(font-lock-function-call-face) ;; function-name-face
-    '(font-lock-misc-punctuation-face ((t (:inherit font-lock-keyword-face))))
-    '(font-lock-number-face ((t (:inherit font-lock-constant-face))))
-    '(font-lock-operator-face ((t (:inherit font-lock-keyword-face))))
-    ;; '(font-lock-property-name-face) ;; defined
-    '(font-lock-property-use-face ((t (:inherit font-lock-property-name-face :slant italic)))))
-    ;; '(font-lock-punctuation-face) ;; dimmed
-    ;; '(font-lock-regexp-face) ;; defined
-    ;; '(font-lock-variable-use-face)) ;; variable-name
-
-  (enable-theme fate/theme)
-  (setopt highlight-parentheses-colors
-          '("IndianRed3" "goldenrod3" "Springgreen3"
-            "DeepSkyBlue3" "RoyalBlue3" "DarkViolet")))
-
 (defface fate-panel '((t))
   "Background of side panels and of the minibuffer.")
 
@@ -101,15 +71,19 @@
 (defface fate-chip-inactive '((t :inherit shadow))
   "What `fate-chip' is for, elsewhere.")
 
-;; Fate Ink and Fate Slate, in themes/, stand on top of the Modus themes.
+;; The Fate themes, in themes/, stand on top of the Modus themes: Ink and Slate
+;; are dark, Paper and Mist their light counterparts.
+(defconst fate-ui--themes '(fate-ink fate-slate fate-paper fate-mist))
+
 (use-package modus-themes
-  :if (not fate-ui--doom-theme)
   :init
   (add-to-list 'custom-theme-load-path (expand-file-name "themes" fate-directory))
   :config
   ;; Not `setopt', which warns that these two know no themes but those of Modus.
-  (setq modus-themes-to-toggle '(fate-ink fate-slate)
-        modus-themes-to-rotate (append '(fate-ink fate-slate) modus-themes-items))
+  (setq modus-themes-to-toggle (if (memq fate/theme '(fate-slate fate-mist))
+                                   '(fate-slate fate-mist)
+                                 '(fate-ink fate-paper))
+        modus-themes-to-rotate (append fate-ui--themes modus-themes-items))
   (setopt modus-themes-headings '((0 . (1.5)) (1 . (1.35)) (2 . (1.15)) (t . (1.0)))
         modus-themes-italic-constructs t
         ;; also makes completion matches and prompts bold
@@ -135,6 +109,9 @@
 
   (defun fate/modus-themes-custom-faces (&rest _)
     "Set what follows the palette but is no face of the theme."
+    (when IS-MAC
+      (modify-all-frames-parameters
+       `((ns-appearance . ,(frame-parameter nil 'background-mode)))))
     (modus-themes-with-colors
       (custom-set-faces
         ;; font-lock
@@ -152,10 +129,10 @@
         `(acm-frame-default-face ((,c :background ,bg-dim :foreground ,fg-main)))
         `(acm-frame-border-face ((,c :background ,border)))
         `(acm-frame-select-face ((,c :background ,bg-completion :foreground ,fg-main)))
-        ;; The line between windows is one with the bars
-        `(window-divider ((,c :foreground ,bg-mode-line-active)))
-        `(window-divider-first-pixel ((,c :foreground ,bg-mode-line-active)))
-        `(window-divider-last-pixel ((,c :foreground ,bg-mode-line-active)))
+        ;; The gap between windows is one with their background
+        `(window-divider ((,c :foreground ,bg-main)))
+        `(window-divider-first-pixel ((,c :foreground ,bg-main)))
+        `(window-divider-last-pixel ((,c :foreground ,bg-main)))
         ;; A thin bar, see `fate-diff-hl-bar'
         `(diff-hl-insert ((,c :foreground ,bg-added-fringe :background ,fringe)))
         `(diff-hl-delete ((,c :foreground ,bg-removed-fringe :background ,fringe)))
@@ -169,9 +146,14 @@
   (advice-add 'acm-frame-init-colors :override #'ignore)
   ;; Have `modus-themes-select' and the like offer the Fate themes as well.
   (modus-themes-include-derivatives-mode)
-  ;; Modus knows of a theme once it is loaded, and toggles none but those.
-  (dolist (theme '(fate-ink fate-slate))
-    (load-theme theme t t))
+  ;; Loading a theme takes a while.  Its name is enough for Modus to switch to
+  ;; it, but not to tell whether it is dark or light.
+  (mapc #'modus-themes-register fate-ui--themes)
+  (defun fate/activate-themes (&rest _)
+    "Load the Fate themes that are not yet, without switching to them."
+    (mapc #'modus-themes-activate fate-ui--themes))
+  (dolist (command '(modus-themes-select-prompt modus-themes-filter-by-background-mode))
+    (advice-add command :before #'fate/activate-themes))
   (modus-themes-load-theme (or fate/theme 'fate-ink)))
 
 ;; Menus end at the echo area, which needs no line of its own above it.
@@ -193,7 +175,7 @@
 (defun fate/fit-bars (&rest _)
   "Make the bars at the top of windows as tall as the mode line.
 Make the fringes as wide as a character, for the text to be in line."
-  (when (and (display-graphic-p) (not fate-ui--doom-theme))
+  (when (display-graphic-p)
     (let ((padding (round (* 0.3 (frame-char-height)))))
       (setq doom-modeline-height (+ (frame-char-height) (* 2 padding)))
       ;; and a pixel, as of `doom-modeline-bar-width'
@@ -213,11 +195,6 @@ Make the fringes as wide as a character, for the text to be in line."
                 helpful-mode-hook compilation-mode-hook
                 flycheck-error-list-mode-hook minibuffer-setup-hook))
   (add-hook hook #'fate/panel-background))
-
-(use-package solaire-mode
-  :if fate-ui--doom-theme
-  :config
-  (solaire-global-mode +1))
 
 (use-package doom-modeline
   :hook (after-init . doom-modeline-mode)
@@ -285,25 +262,6 @@ Make the fringes as wide as a character, for the text to be in line."
 (defface fate-logo-name '((t :inherit shadow :height 1.3))
   "The name below the logo.")
 
-(defun fate/logo (size)
-  "Return the logo as an image SIZE pixels tall, in the colors of the theme.
-Three blades turn around a point."
-  (cl-flet ((color (face) (or (face-foreground face nil t) "#888888")))
-    (create-image
-     (concat
-      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'>"
-      (cl-loop for (from to) on '(link font-lock-keyword-face
-                                       font-lock-function-name-face link)
-               for angle from 0 by 120
-               while to concat
-               (format "<linearGradient id='b%d' x1='0' y1='1' x2='1' y2='0'>
-<stop offset='0' stop-color='%s'/><stop offset='1' stop-color='%s'/></linearGradient>
-<path transform='rotate(%d 100 100)' fill='url(#b%d)'
- d='M100 82 C96 52 108 24 140 6 C136 40 146 66 118 90 C113 85 107 82 100 82 Z'/>"
-                       angle (color from) (color to) angle angle))
-      (format "<circle cx='100' cy='100' r='8' fill='%s'/></svg>" (color 'default)))
-     'svg t :height size :scale 1 :ascent 'center)))
-
 (use-package dashboard
   :custom
   (dashboard-center-content t)
@@ -322,7 +280,7 @@ Three blades turn around a point."
     "Insert the logo, some way down the window, and the name below it."
     (insert (make-string (max 1 (/ (- (window-height) 32) 3)) ?\n))
     (when (and (display-graphic-p) (image-type-available-p 'svg))
-      (let ((logo (fate/logo (* 7 (frame-char-height)))))
+      (let ((logo (fate-logo)))
         (insert (propertize " " 'display
                             `(space :align-to (- center (0.5 . ,logo))))
                 (propertize " " 'display logo)

@@ -48,7 +48,7 @@
 ;; (setq fate/forge-alist '(("git.site.com" "git.site.com/api/v4" "git.site.com" forge-github-repository)))
 
 ;;; Theme
-;; (setq fate/theme 'fate-slate) ; or a Modus theme, or a doom theme
+;; (setq fate/theme 'fate-slate) ; or `fate-paper', `fate-mist', or a Modus theme
 
 ;;; Notes
 

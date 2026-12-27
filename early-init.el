@@ -29,7 +29,11 @@
   gc-cons-percentage 0.6)
 
 (defvar custom--file-name-handler-alist file-name-handler-alist)
-(setq file-name-handler-alist nil)
+;; In a fresh clone, init.el prepares user-lisp/ once its packages are there, and
+;; installing those needs the handlers, to read .el.gz files.
+(if (file-directory-p (locate-user-emacs-file "elpa"))
+    (setq file-name-handler-alist nil)
+  (setq user-lisp-auto-scrape nil))
 
 (add-hook 'emacs-startup-hook
   (lambda ()

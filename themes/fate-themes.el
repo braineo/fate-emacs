@@ -4,15 +4,22 @@
 
 ;;; Commentary:
 
-;; `fate-ink' (near black) and `fate-slate' (dark slate) stand on top of the
-;; Modus themes: this is a palette of theirs with other values, so that every
+;; `fate-ink' (near black) and `fate-slate' (dark slate), and their light
+;; counterparts `fate-paper' (near white) and `fate-mist' (pale slate), stand on
+;; top of the Modus themes: this is a palette of theirs with other values, so every
 ;; package they style is styled here as well, plus the faces of what they do
 ;; not know: lsp-bridge, acm, codediff and the packages in user-lisp/.
 ;;
-;; The colours follow three rules:
+;; The colours follow four rules:
 ;;
 ;; - Blue is for "here" and "on": cursor, prompt, matches, headings, keys.
-;;   Red, yellow and green only say how something stands.
+;;   Red and green only say how something stands.
+;; - Yellow is an accent, for what the language gives: numbers, constants,
+;;   builtins and the preprocessor, some of which any code has; and for the
+;;   hash of a commit.  Not for types, which are everywhere in typed code.  It
+;;   is softer than the yellow of warnings, which are waves or icons besides.
+;;   On a light background it is a brown, to be legible.
+;;   Behind text it is the match one is at, among those in blue.
 ;; - Every foreground has a contrast of 7:1 or more (WCAG AAA) on every
 ;;   background that text gets, the diffs and the selection included.
 ;;   .github/test-fate-themes.el holds them to it.
@@ -25,7 +32,7 @@
 (require 'cl-lib)
 (require 'modus-themes)
 
-(defconst fate-themes--shared
+(defconst fate-themes--dark
   '(;; Text
     (red "#fea69d")
     (red-warmer "#ffa695")
@@ -59,11 +66,14 @@
     (cyan-intense "#00eff0")
     (rust "#ffa68c")
     (gold "#e4b47f")
+    (yellow-soft "#eccb7a")
+    (sky "#9ad4f5")
     (olive "#a7c97a")
     (slate "#8cc6d6")
     (indigo "#b0bafc")
     (maroon "#f8a4cd")
     (pink "#e1add1")
+    (fg-dim "#bdbdbd")
 
     ;; Behind text
     (bg-red-intense "#823239")
@@ -87,29 +97,121 @@
     (bg-completion       "#202c46")
     (bg-hover            "#2c3d5d")
     (bg-hover-secondary  "#3a223b")
-
     (bg-added            "#0f2a1a")
     (bg-added-faint      "#0a1d12")
     (bg-added-refine     "#0f3620")
-    (bg-added-fringe     "#349d62")
-    (fg-added            green)
-    (fg-added-intense    green)
     (bg-changed          "#182d47")
     (bg-changed-faint    "#101c2c")
     (bg-changed-refine   "#2c3d5d")
-    (bg-changed-fringe   "#478ebc")
-    (fg-changed          fg-main)
-    (fg-changed-intense  blue-cooler)
     (bg-removed          "#33141a")
     (bg-removed-faint    "#2a0d0f")
     (bg-removed-refine   "#51151c")
-    (bg-removed-fringe   "#ce5057")
-    (fg-removed          red-cooler)
-    (fg-removed-intense  red-cooler)
     (bg-paren-match      "#2c3d5d")
     (bg-paren-expression "#241625")
 
-    (fg-dim              "#bdbdbd")
+    ;; Marks under text.  lsp-bridge writes its tooltips in these colors, so
+    ;; they have to be legible.
+    (underline-err "#ff525b")
+    (underline-warning "#e8cf23")
+    (underline-note "#30aff8")
+    (underline-spell "#e472dc"))
+  "The colors of the dark Fate themes.")
+
+(defconst fate-themes--light
+  '(;; Text
+    (red "#91000c")
+    (red-warmer "#8c1201")
+    (red-cooler "#900022")
+    (red-faint "#8b1501")
+    (red-intense "#8c0c1b")
+    (green "#00502b")
+    (green-warmer "#2c4e00")
+    (green-cooler "#01502b")
+    (green-faint "#015104")
+    (green-intense "#015204")
+    (yellow "#594101")
+    (yellow-warmer "#6a3900")
+    (yellow-cooler "#643d02")
+    (yellow-faint "#5b4103")
+    (yellow-intense "#484803")
+    (blue "#113aa7")
+    (blue-warmer "#2f3b98")
+    (blue-cooler "#0036b5")
+    (blue-faint "#144097")
+    (blue-intense "#123f98")
+    (magenta "#890255")
+    (magenta-warmer "#810276")
+    (magenta-cooler "#5b1da9")
+    (magenta-faint "#622e7c")
+    (magenta-intense "#7e0280")
+    (cyan "#014e4b")
+    (cyan-warmer "#034d53")
+    (cyan-cooler "#024f3a")
+    (cyan-faint "#054b64")
+    (cyan-intense "#034e4f")
+    (rust "#832300")
+    (gold "#643d02")
+    (yellow-soft "#693a03")
+    (sky "#01487a")
+    (olive "#344d00")
+    (slate "#034c5b")
+    (indigo "#393a92")
+    (maroon "#860a59")
+    (pink "#6f2c5f")
+    (fg-dim "#424649")
+
+    ;; Behind text
+    (bg-red-intense "#feb9b8")
+    (bg-green-intense "#a4dfaf")
+    (bg-yellow-intense "#e8cd62")
+    (bg-blue-intense "#aed1fe")
+    (bg-magenta-intense "#ecbaef")
+    (bg-cyan-intense "#85ddf3")
+    (bg-red-subtle "#ffd8d7")
+    (bg-green-subtle "#cfecd3")
+    (bg-yellow-subtle "#ece3c2")
+    (bg-blue-subtle "#d1e5ff")
+    (bg-magenta-subtle "#f3d9f4")
+    (bg-cyan-subtle "#c2ebf6")
+    (bg-red-nuanced "#feebeb")
+    (bg-green-nuanced "#e7f4e9")
+    (bg-yellow-nuanced "#f4f0e1")
+    (bg-blue-nuanced "#e7f1fe")
+    (bg-magenta-nuanced "#f7ecf8")
+    (bg-cyan-nuanced "#e2f4f9")
+    (bg-completion "#d1e3fb")
+    (bg-hover "#bed8fa")
+    (bg-hover-secondary "#f1daf2")
+    (bg-added "#d5f5de")
+    (bg-added-faint "#e1f8e8")
+    (bg-added-refine "#baefc4")
+    (bg-changed "#d9eafc")
+    (bg-changed-faint "#e5f1fc")
+    (bg-changed-refine "#c1dcfa")
+    (bg-removed "#fee2e1")
+    (bg-removed-faint "#feeaea")
+    (bg-removed-refine "#fed4d4")
+    (bg-paren-match "#b7d4f9")
+    (bg-paren-expression "#f5e8f8")
+
+    ;; Marks under text
+    (underline-err red-cooler)
+    (underline-warning yellow)
+    (underline-note blue-cooler)
+    (underline-spell magenta))
+  "The colors of the light Fate themes.")
+
+(defconst fate-themes--shared
+  '(;; Diffs
+    (bg-added-fringe     "#349d62")
+    (fg-added            green)
+    (fg-added-intense    green)
+    (bg-changed-fringe   "#478ebc")
+    (fg-changed          fg-main)
+    (fg-changed-intense  blue-cooler)
+    (bg-removed-fringe   "#ce5057")
+    (fg-removed          red-cooler)
+    (fg-removed-intense  red-cooler)
     (fg-alt              cyan-faint)
 
     ;; What programs print as bright black is text to read all the same
@@ -138,7 +240,7 @@
     (cursor blue-cooler)
     (keybind blue-cooler)
     (name magenta)
-    (identifier cyan-faint)
+    (identifier yellow-soft)
     (fg-prompt blue-cooler)
     (fg-link blue-cooler)
     (underline-link border)
@@ -157,39 +259,34 @@
     (bg-active-value bg-completion)
     (fg-active-value blue-cooler)
 
-    ;; State.  lsp-bridge writes its tooltips in the colour of the underline,
-    ;; so these are as legible as text.
+    ;; State
     (err red-cooler)
     (warning yellow)
     (info green)
-    (underline-err "#ff525b")
-    (underline-warning "#e8cf23")
-    (underline-note "#30aff8")
-    (underline-spell "#e472dc")
 
     ;; Code
-    (builtin magenta)
+    (builtin yellow-soft)
     (comment fg-dim)
-    (constant gold)
-    (number gold)
+    (constant yellow-soft)
+    (number yellow-soft)
     (docstring fg-dim)
     (docmarkup magenta-cooler)
     (fnname magenta)
     (fnname-call magenta)
     (keyword magenta-cooler)
-    (preprocessor magenta-cooler)
+    (preprocessor yellow-soft)
     (property cyan)
     (rx-construct cyan)
     (string green-faint)
     (escape magenta)
     (regexp string)
     (property-use fg-main)
-    (type cyan-faint)
+    (type sky)
     (variable cyan)
     (variable-use fg-main)
 
     ;; Search
-    (bg-search-current bg-cyan-intense)
+    (bg-search-current bg-yellow-intense)
     (bg-search-lazy bg-hover)
     (bg-search-static bg-hover)
     (bg-search-replace bg-red-intense)
@@ -198,7 +295,7 @@
     (fg-heading-1 blue-cooler)
     (fg-heading-0 fg-main)
     (fg-heading-2 magenta-cooler)
-    (fg-heading-3 cyan-faint)
+    (fg-heading-3 yellow-soft)
     (fg-heading-4 green-faint)
     (fg-heading-5 fg-dim)
     (fg-prose-code cyan)
@@ -213,7 +310,7 @@
     (date-scheduled blue-cooler)
     (date-scheduled-subtle fg-dim)
     (rainbow-0 fg-main))
-  "What both themes have in common, over `modus-themes-vivendi-palette'.")
+  "What the colors of the Fate themes stand for.")
 
 (defconst fate-themes-faces
   (cl-loop
@@ -223,6 +320,8 @@
     ((:foreground ,builtin) font-lock-builtin-face)
     ((:foreground ,fg-dim) font-lock-misc-punctuation-face)
     ((:background ,bg-red-subtle) trailing-whitespace)
+    ;; Not as constants: they are half of any XML
+    ((:foreground ,string) nxml-attribute-value)
 
     ;; Chrome
     ((:background ,bg-bar :foreground ,fg-main) mode-line)
@@ -258,7 +357,7 @@
     ((:foreground ,fg-dim) aw-background-face org-roam-dim focus-unfocused
      markup-meta-hide-face)
 
-    ;; Icons of files are many, and yellow is for warnings
+    ;; Icons of files are many, and would drown the yellow that means something
     ((:foreground ,fg-dim) nerd-icons-yellow nerd-icons-lyellow nerd-icons-dyellow
      nerd-icons-silver nerd-icons-lsilver all-the-icons-silver all-the-icons-lsilver)
 
@@ -366,18 +465,23 @@
   "Faces of the Fate themes, in the form of `modus-themes-faces'.
 Written down here as (ATTRIBUTES FACE...).")
 
-(defmacro fate-themes-define (name description &rest own)
-  "Define the theme NAME with DESCRIPTION.
-Its palette has the entries OWN, and the rest from `fate-themes--shared' and
-Modus Vivendi."
-  (declare (indent 1))
-  (let ((palette (intern (format "%s-palette" name))))
+(defmacro fate-themes-define (name variant description &rest own)
+  "Define the theme NAME with DESCRIPTION.  VARIANT is `dark' or `light'.
+Its palette has the entries OWN, then those of its variant and what all Fate
+themes share, and the rest from Modus Vivendi or Modus Operandi."
+  (declare (indent 2))
+  (let ((palette (intern (format "%s-palette" name)))
+        (dark (eq variant 'dark)))
     `(progn
        (defconst ,palette
-         (seq-uniq (append ',own fate-themes--shared modus-themes-vivendi-palette)
+         (seq-uniq (append ',own
+                           ,(if dark 'fate-themes--dark 'fate-themes--light)
+                           fate-themes--shared
+                           ,(if dark 'modus-themes-vivendi-palette
+                              'modus-themes-operandi-palette))
                    (lambda (a b) (eq (car a) (car b))))
          ,(format "The palette of `%s'." name))
-       (modus-themes-theme ',name 'fate-themes ,description 'dark
+       (modus-themes-theme ',name 'fate-themes ,description ',variant
                            ',palette nil nil 'fate-themes-faces))))
 
 (provide 'fate-themes)

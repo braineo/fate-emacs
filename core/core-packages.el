@@ -25,9 +25,8 @@
 ;;; Code:
 
 ;; Package configs
-;; package.el is activated before init.el (`package-enable-at-startup'),
-;; and use-package is built in, so no bootstrapping is needed.
 (require 'core-load-paths)
+(require 'package)
 
 (setopt package-archives '(("gnu"   . "https://elpa.gnu.org/packages/")
                            ("melpa" . "https://melpa.org/packages/")
@@ -37,6 +36,12 @@
         use-package-always-ensure t
         use-package-vc-prefer-newest t)
 (when (file-readable-p custom-file) (load custom-file))
+
+(define-advice use-package-vc-install (:around (fn &rest args) warn)
+  "Warn when a package can not be fetched, as `:ensure' does."
+  (condition-case err
+      (apply fn args)
+    (error (display-warning 'use-package (error-message-string err) :error))))
 
 ;; Built-ins with newer ELPA releases.  `:ensure' and `package-install' never
 ;; replace an active built-in, `package-upgrade' does; `package-upgrade-all'
@@ -64,6 +69,13 @@
   (message "Upgrading packages")
   (package-upgrade-all))
 
+
+;; For user-lisp/
+(use-package plz :defer t)
+(unless user-lisp-auto-scrape
+  (let ((autoloads (expand-file-name ".user-lisp-autoloads.el" user-lisp-directory)))
+    (loaddefs-generate user-lisp-directory autoloads)
+    (load autoloads nil t)))
 
 (use-package no-littering
   :config
