@@ -1712,29 +1712,33 @@ If it is not here yet it is fetched or drawn, without waiting."
 
 ;;;; Comments
 
+(defun fate/review--markdown-ts-p ()
+  "Whether `markdown-ts-mode' works.
+Without its grammars it would offer to install them."
+  (and (fboundp 'markdown-ts-mode)
+       (treesit-language-available-p 'markdown)
+       (treesit-language-available-p 'markdown-inline)))
+
 (defun fate/review--fontify (body)
   "Return the markdown BODY fontified, with its markup hidden.
 By `markdown-ts-mode' where that works, which takes a tenth of the
 time for a long description, and else the way Forge does it."
-  (condition-case nil
-      (progn
-        (unless (get-buffer " *fate-review-markdown-ts-mode*")
-          (require 'markdown-ts-mode)
-          ;; Without them the mode would offer to install them.
-          (unless (seq-every-p #'treesit-language-available-p
-                               '(markdown markdown-inline))
-            (error "No grammar")))
-        (with-current-buffer (fate/review--mode-buffer 'markdown-ts-mode)
-          (setq-local markdown-ts-hide-markup t)
-          (insert body)
-          (font-lock-ensure)
-          (let ((text (buffer-string)))
-            (fate/review--copy-face 0 (length text) text)
-            ;; Its links are buttons, which would take RET from the review.
-            (remove-list-of-text-properties
-             0 (length text) '(face button category action help-echo) text)
-            text)))
-    (error (forge--fontify-markdown body))))
+  (let ((text (or (and (fate/review--markdown-ts-p)
+                       (ignore-errors
+                         (with-current-buffer (fate/review--mode-buffer 'markdown-ts-mode)
+                           (setq-local markdown-ts-hide-markup t)
+                           (insert body)
+                           (font-lock-ensure)
+                           (let ((text (buffer-string)))
+                             (fate/review--copy-face 0 (length text) text)
+                             (remove-text-properties 0 (length text) '(face nil) text)
+                             text))))
+                  (forge--fontify-markdown body))))
+    ;; Links are buttons, or have a keymap, which would take RET from the
+    ;; review.
+    (remove-list-of-text-properties
+     0 (length text) '(button category action keymap mouse-face help-echo) text)
+    text))
 
 (defvar fate-review--markdown (make-hash-table :test #'equal)
   "What `fate/review--markdown' returned, by what it was called with.")
@@ -2802,7 +2806,7 @@ For local changes a plain one, as there is no forge to post to."
               (winconf (current-window-configuration)))
           (pop-to-buffer (generate-new-buffer "*review-comment*"))
           ;; As `forge-post-mode' would, which this config bases on it.
-          (if (fboundp 'markdown-ts-mode) (markdown-ts-mode) (gfm-mode))
+          (if (fate/review--markdown-ts-p) (markdown-ts-mode) (gfm-mode))
           (fate-review-note-mode)
           (setq-local fate-review--target target
                       forge--pre-post-buffer review
