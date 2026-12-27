@@ -47,5 +47,9 @@
 (when IS-MAC
   (require 'fate-macos))
 
+;; With all packages there at last, see early-init.el.
+(when (and fate-first-start (fboundp 'prepare-user-lisp))
+  (prepare-user-lisp))
+
 (provide 'init)
 ;;; init.el ends here

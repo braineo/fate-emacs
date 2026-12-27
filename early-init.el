@@ -24,12 +24,17 @@
 
 ;;; Code:
 
+(defvar fate-first-start (not (file-directory-p (locate-user-emacs-file "elpa/")))
+  "Whether this start is the one that installs the packages.")
+
 ;; Speed up initialization. Suggestions taken from Doom emacs configs.
 (setq gc-cons-threshold most-positive-fixnum ;; 2^61 bytes
   gc-cons-percentage 0.6)
 
 (defvar custom--file-name-handler-alist file-name-handler-alist)
-(setq file-name-handler-alist nil)
+;; Not while installing packages, which has to read the .el.gz files of Emacs.
+(unless fate-first-start
+  (setq file-name-handler-alist nil))
 
 (add-hook 'emacs-startup-hook
   (lambda ()
@@ -55,13 +60,21 @@
 
 (setopt initial-scratch-message "")
 
-;; Emacs 31 warns about files without a `lexical-binding' cookie.  Skip the
-;; warning for third-party packages in elpa/ only; own files still warn.
-(define-advice display-warning (:before-until (type &rest _) fate-skip-elpa-lexbind)
-  (and (consp type)
-       (eq (cadr type) 'missing-lexbind-cookie)
-       (stringp (nth 2 type))
-       (file-in-directory-p (nth 2 type) (locate-user-emacs-file "elpa/"))))
+;; Skip what is warned of while third-party packages in elpa/ are compiled, and
+;; that their files have no `lexical-binding' cookie (Emacs 31).  Own files
+;; still warn, and so does a package that fails to install.
+(define-advice display-warning (:before-until (type &rest _) fate-skip-elpa)
+  (when-let* ((file (if (eq (car-safe (cdr-safe type)) 'missing-lexbind-cookie)
+                         (nth 2 type)
+                       (bound-and-true-p byte-compile-current-file)))
+              ((stringp file)))
+    (file-in-directory-p file (locate-user-emacs-file "elpa/"))))
+
+;; Emacs 31 compiles user-lisp/ before init.el.  On the first start the packages
+;; it needs are not there yet, so leave it to the end of init.el.
+(defvar user-lisp-auto-scrape)
+(when fate-first-start
+  (setq user-lisp-auto-scrape nil))
 
 (provide 'early-init)
 ;;; early-init.el ends here
