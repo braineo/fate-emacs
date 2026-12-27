@@ -112,6 +112,31 @@ Return how each was told of.  LOOKING and FOCUSED are as for
         (insert (car case))
         (should (equal (fate-agents--last-question) (cdr case)))))))
 
+(ert-deftest fa-test-read-question-cut ()
+  "The question is found wherever the end of the transcript starts."
+  (let* ((directory (make-temp-file "fate-agents" t))
+         (process-environment (cons (concat "CLAUDE_CONFIG_DIR=" directory)
+                                    process-environment))
+         (file (expand-file-name "projects/p/id.jsonl" directory))
+         (coding-system-for-write 'utf-8))
+    (unwind-protect
+        (progn
+          (make-directory (file-name-directory file) t)
+          ;; The start is in the middle of a character for some of these, and at
+          ;; a number for others.
+          (dotimes (n 8)
+            (with-temp-file file
+              (insert "{\"type\":\"system\",\"content\":"
+                      (if (< n 4) (concat "\"" (make-string 110000 ?●) "\"")
+                        (mapconcat #'identity (make-list 80000 "1234") ","))
+                      "}\n"
+                      "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\","
+                      "\"name\":\"mcp__ccd_turn__wrap_up\",\"input\":{\"ask\":\"Commit… ●?\"}}]}}\n"
+                      (make-string n ?\s) "\n"))
+            (should (equal (fate-agents--read-question (make-fate-agents-session :id "id"))
+                           "Commit… ●?"))))
+      (delete-directory directory t))))
+
 (ert-deftest fa-test-order ()
   "Those that need you come first, the longest first; what ended is gone."
   (fa-test--with

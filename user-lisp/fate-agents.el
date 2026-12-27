@@ -103,6 +103,8 @@
 (defvar fate-agents--popups nil
   "Alist of `waiting' and `done' to (ID . SESSIONS) of the notification.")
 
+(defvar fate-agents-update-hook nil "Functions to call after each check.")
+
 (defconst fate-agents--buffer "*fate-agents*")
 
 
@@ -249,8 +251,14 @@ LOOKING is non-nil if the session is in front, FOCUSED if Emacs is."
     (ignore-errors
       (with-temp-buffer
         ;; A transcript can have many megabytes; the end of the turn is last.
-        (let ((size (file-attribute-size (file-attributes file))))
-          (insert-file-contents file nil (max 0 (- size 300000)) size))
+        ;; Starting inside of a character, Emacs would not take it for UTF-8.
+        (let* ((size (file-attribute-size (file-attributes file)))
+               (start (max 0 (- size 300000)))
+               (coding-system-for-read 'utf-8))
+          (insert-file-contents file nil start size)
+          ;; What is left of the first line can be JSON of another kind.
+          (when (> start 0)
+            (delete-region (point-min) (pos-bol 2))))
         (fate-agents--last-question)))))
 
 (defun fate-agents--last-question ()
@@ -258,7 +266,6 @@ LOOKING is non-nil if the session is in front, FOCUSED if Emacs is."
   (let (question)
     (goto-char (point-min))
     (while (not (eobp))
-      ;; The first line may have been cut.
       (let* ((row (ignore-errors (json-parse-buffer :object-type 'alist :array-type 'list
                                                     :null-object nil :false-object nil)))
              (content (alist-get 'content (alist-get 'message row))))
@@ -743,19 +750,32 @@ It is always as wide, for nothing to move when it changes."
           ((< seconds 86400) (format "%dh" (/ seconds 3600)))
           (t (format "%dd" (/ seconds 86400))))))
 
+(defun fate-agents--state-text (session)
+  "Return the state of SESSION in words."
+  (pcase (fate-agents--state session)
+    ('waiting (propertize (if (equal (fate-agents--need session) "permission prompt")
+                              "● needs approval" "● asks you")
+                          'face '(bold warning)))
+    ('done (propertize "✓ done" 'face '(bold success)))
+    ('working (propertize "  working" 'face 'font-lock-keyword-face))
+    (_ (propertize "  idle" 'face 'shadow))))
+
+(defun fate-agents-items ()
+  "Return a list (KEY NAME PROJECT STATE OPEN) for each session.
+Those that need you come first.  OPEN is a function that goes there."
+  (mapcar (lambda (session)
+            (list (fate-agents--key session) (fate-agents--name session)
+                  (fate-agents--project session)
+                  (string-trim (fate-agents--state-text session))
+                  (lambda () (fate-agents--open session))))
+          fate-agents--sessions))
+
 (defun fate-agents--entry (session)
   "Return the row of SESSION."
   (let ((face (and (eq (fate-agents--state session) 'idle) 'shadow)))
     (list (fate-agents--key session)
           (vconcat
-           (list (pcase (fate-agents--state session)
-                   ('waiting (propertize
-                              (if (equal (fate-agents--need session) "permission prompt")
-                                  "● needs approval" "● asks you")
-                              'face '(bold warning)))
-                   ('done (propertize "✓ done" 'face '(bold success)))
-                   ('working (propertize "  working" 'face 'font-lock-keyword-face))
-                   (_ (propertize "  idle" 'face 'shadow))))
+           (list (fate-agents--state-text session))
            (mapcar (lambda (text) (propertize text 'face face))
                    (list (fate-agents--duration
                           (- (float-time) (fate-agents--since session)))
@@ -804,6 +824,7 @@ It is always as wide, for nothing to move when it changes."
   (when-let* ((window (get-buffer-window fate-agents--buffer t)))
     ;; The point to keep is that of the window.
     (with-selected-window window (fate-agents--print)))
+  (run-hooks 'fate-agents-update-hook)
   (force-mode-line-update t))
 
 (defun fate-agents--at-point ()
@@ -869,7 +890,7 @@ It is always as wide, for nothing to move when it changes."
               (run-with-timer 0 fate-agents-interval #'fate-agents--check)))
     (remove-hook 'kill-emacs-hook #'fate-agents--stop)
     (fate-agents--stop))
-  (force-mode-line-update t))
+  (fate-agents--redisplay))
 
 (defun fate-agents--stop ()
   "Take back all that is shown outside of Emacs, and forget the sessions."
