@@ -8,7 +8,7 @@
          (expand-file-name "fate-themes" (file-name-directory
                                           (or load-file-name buffer-file-name))))
 
-(fate-themes-define fate-ink
+(fate-themes-define fate-ink dark
   "A dark theme just off black, legible at 7:1 (WCAG AAA) throughout."
   (bg-main     "#0c0e13")
   (bg-dim      "#07090d")
