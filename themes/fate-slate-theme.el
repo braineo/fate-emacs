@@ -8,7 +8,7 @@
          (expand-file-name "fate-themes" (file-name-directory
                                           (or load-file-name buffer-file-name))))
 
-(fate-themes-define fate-slate
+(fate-themes-define fate-slate dark
   "A soft theme of dark slate, legible at 7:1 (WCAG AAA) throughout."
   (bg-main     "#1a1e25")
   (bg-dim      "#14171e")

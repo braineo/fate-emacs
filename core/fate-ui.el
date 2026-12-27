@@ -101,15 +101,20 @@
 (defface fate-chip-inactive '((t :inherit shadow))
   "What `fate-chip' is for, elsewhere.")
 
-;; Fate Ink and Fate Slate, in themes/, stand on top of the Modus themes.
+;; The Fate themes, in themes/, stand on top of the Modus themes: Ink and Slate
+;; are dark, Paper and Mist their light counterparts.
+(defconst fate-ui--themes '(fate-ink fate-slate fate-paper fate-mist))
+
 (use-package modus-themes
   :if (not fate-ui--doom-theme)
   :init
   (add-to-list 'custom-theme-load-path (expand-file-name "themes" fate-directory))
   :config
   ;; Not `setopt', which warns that these two know no themes but those of Modus.
-  (setq modus-themes-to-toggle '(fate-ink fate-slate)
-        modus-themes-to-rotate (append '(fate-ink fate-slate) modus-themes-items))
+  (setq modus-themes-to-toggle (if (memq fate/theme '(fate-slate fate-mist))
+                                   '(fate-slate fate-mist)
+                                 '(fate-ink fate-paper))
+        modus-themes-to-rotate (append fate-ui--themes modus-themes-items))
   (setopt modus-themes-headings '((0 . (1.5)) (1 . (1.35)) (2 . (1.15)) (t . (1.0)))
         modus-themes-italic-constructs t
         ;; also makes completion matches and prompts bold
@@ -135,6 +140,9 @@
 
   (defun fate/modus-themes-custom-faces (&rest _)
     "Set what follows the palette but is no face of the theme."
+    (when IS-MAC
+      (modify-all-frames-parameters
+       `((ns-appearance . ,(frame-parameter nil 'background-mode)))))
     (modus-themes-with-colors
       (custom-set-faces
         ;; font-lock
@@ -169,9 +177,14 @@
   (advice-add 'acm-frame-init-colors :override #'ignore)
   ;; Have `modus-themes-select' and the like offer the Fate themes as well.
   (modus-themes-include-derivatives-mode)
-  ;; Modus knows of a theme once it is loaded, and toggles none but those.
-  (dolist (theme '(fate-ink fate-slate))
-    (load-theme theme t t))
+  ;; Loading a theme takes a while.  Its name is enough for Modus to switch to
+  ;; it, but not to tell whether it is dark or light.
+  (mapc #'modus-themes-register fate-ui--themes)
+  (defun fate/activate-themes (&rest _)
+    "Load the Fate themes that are not yet, without switching to them."
+    (mapc #'modus-themes-activate fate-ui--themes))
+  (dolist (command '(modus-themes-select-prompt modus-themes-filter-by-background-mode))
+    (advice-add command :before #'fate/activate-themes))
   (modus-themes-load-theme (or fate/theme 'fate-ink)))
 
 ;; Menus end at the echo area, which needs no line of its own above it.
