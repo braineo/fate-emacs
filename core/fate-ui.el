@@ -17,10 +17,6 @@
 (eval-when-compile
  (require 'core-load-paths))
 
-(defconst fate-ui--doom-theme
-  (and fate/theme (string-prefix-p "doom-" (symbol-name fate/theme)))
-  "Whether `fate/theme' is one of the doom themes.")
-
 ;; Minimal UI: menu/tool/scroll bars are disabled in early-init.el
 
 ;; the blinking cursor is nothing, but an annoyance
@@ -43,8 +39,8 @@
 ;; A gap between windows, which keeps the mode line of one off the bar at the
 ;; top of the one below, and is wide enough to be dragged.
 (setopt window-divider-default-places t
-        window-divider-default-bottom-width (if fate-ui--doom-theme 1 8)
-        window-divider-default-right-width (if fate-ui--doom-theme 1 8)
+        window-divider-default-bottom-width 8
+        window-divider-default-right-width 8
         window-combination-resize t)
 (window-divider-mode)
 
@@ -53,42 +49,16 @@
   "Spread the lines of this buffer, the text in the middle of each."
   (setq-local line-spacing '(0.1 . 0.1)))
 
-(unless fate-ui--doom-theme
-  (dolist (hook '(prog-mode-hook text-mode-hook conf-mode-hook magit-mode-hook
-                  dired-mode-hook help-mode-hook helpful-mode-hook
-                  dashboard-mode-hook))
-    (add-hook hook #'fate/roomy-lines)))
+(dolist (hook '(prog-mode-hook text-mode-hook conf-mode-hook magit-mode-hook
+                dired-mode-hook help-mode-hook helpful-mode-hook
+                dashboard-mode-hook))
+  (add-hook hook #'fate/roomy-lines))
 
 (when IS-MAC
   (add-to-list 'default-frame-alist '(ns-transparent-titlebar . t))
   (add-to-list 'default-frame-alist '(ns-appearance . dark)))
 
 ;; Theme
-(use-package doom-themes
-  :if fate-ui--doom-theme
-  :config
-  (load-theme fate/theme t)
-  ;; new font-lock since 29.1 for tree sitter
-  (custom-theme-set-faces
-    fate/theme
-    ;; '(font-lock-bracket-face) ;; punctuation
-    ;; '(font-lock-delimiter-face) ;; punctuation
-    '(font-lock-escape-face ((t (:inherit font-lock-keyword-face))))
-    ;; '(font-lock-function-call-face) ;; function-name-face
-    '(font-lock-misc-punctuation-face ((t (:inherit font-lock-keyword-face))))
-    '(font-lock-number-face ((t (:inherit font-lock-constant-face))))
-    '(font-lock-operator-face ((t (:inherit font-lock-keyword-face))))
-    ;; '(font-lock-property-name-face) ;; defined
-    '(font-lock-property-use-face ((t (:inherit font-lock-property-name-face :slant italic)))))
-    ;; '(font-lock-punctuation-face) ;; dimmed
-    ;; '(font-lock-regexp-face) ;; defined
-    ;; '(font-lock-variable-use-face)) ;; variable-name
-
-  (enable-theme fate/theme)
-  (setopt highlight-parentheses-colors
-          '("IndianRed3" "goldenrod3" "Springgreen3"
-            "DeepSkyBlue3" "RoyalBlue3" "DarkViolet")))
-
 (defface fate-panel '((t))
   "Background of side panels and of the minibuffer.")
 
@@ -106,7 +76,6 @@
 (defconst fate-ui--themes '(fate-ink fate-slate fate-paper fate-mist))
 
 (use-package modus-themes
-  :if (not fate-ui--doom-theme)
   :init
   (add-to-list 'custom-theme-load-path (expand-file-name "themes" fate-directory))
   :config
@@ -206,7 +175,7 @@
 (defun fate/fit-bars (&rest _)
   "Make the bars at the top of windows as tall as the mode line.
 Make the fringes as wide as a character, for the text to be in line."
-  (when (and (display-graphic-p) (not fate-ui--doom-theme))
+  (when (display-graphic-p)
     (let ((padding (round (* 0.3 (frame-char-height)))))
       (setq doom-modeline-height (+ (frame-char-height) (* 2 padding)))
       ;; and a pixel, as of `doom-modeline-bar-width'
@@ -226,11 +195,6 @@ Make the fringes as wide as a character, for the text to be in line."
                 helpful-mode-hook compilation-mode-hook
                 flycheck-error-list-mode-hook minibuffer-setup-hook))
   (add-hook hook #'fate/panel-background))
-
-(use-package solaire-mode
-  :if fate-ui--doom-theme
-  :config
-  (solaire-global-mode +1))
 
 (use-package doom-modeline
   :hook (after-init . doom-modeline-mode)
