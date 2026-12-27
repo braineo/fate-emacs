@@ -280,9 +280,7 @@ Make the fringes as wide as a character, for the text to be in line."
     "Insert the logo, some way down the window, and the name below it."
     (insert (make-string (max 1 (/ (- (window-height) 32) 3)) ?\n))
     (when (and (display-graphic-p) (image-type-available-p 'svg))
-      (let ((logo (create-image (expand-file-name "asset/fate-logo.svg" fate-directory)
-                                'svg nil :height (* 7 (frame-char-height))
-                                :scale 1 :ascent 'center)))
+      (let ((logo (fate-logo)))
         (insert (propertize " " 'display
                             `(space :align-to (- center (0.5 . ,logo))))
                 (propertize " " 'display logo)
