@@ -13,8 +13,6 @@ git clone https://github.com/braineo/fate-emacs.git ~/.emacs.d
 cd ~/.emacs.d && make prepare
 ```
 
-`fate/rg` needs ripgrep 15 or later for its previews of replacements; Debian and Ubuntu may still ship 14.
-
 `make prepare` installs the external tools with whichever of `cargo`, `npm`, `go`, `apt` and `uv` are on the machine: ripgrep, fd, the language servers, the formatters (prettier, ruff, shfmt) and the libraries the spell checker needs. Run it again to update them.
 
 Then, inside Emacs:
