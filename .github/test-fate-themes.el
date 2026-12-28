@@ -79,7 +79,7 @@
                       (setq name (cadr (or (assq name palette) (error "No %s" name)))))
                     name)))
       (dolist (text '(fg-main fg-dim builtin comment constant docstring fnname keyword
-                              preprocessor property string type variable
+                              preprocessor property regexp string type variable
                               err warning info fg-link cursor fg-line-number-inactive
                               fg-term-black-bright red green yellow blue magenta cyan))
         (dolist (behind (append '(bg-main bg-dim bg-hl-line bg-bar)
