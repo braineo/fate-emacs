@@ -193,11 +193,17 @@
                        (fate-agents--update old raw now)
                      (fate-agents--discover
                       (fate-agents--update (make-fate-agents-session :key key) raw now)))))
-               raws)
+               ;; A background session that was stopped is still listed, but
+               ;; has no process and no status, and nowhere to go to.
+               (seq-filter (lambda (raw) (alist-get 'pid raw)) raws))
               (lambda (a b)
                 (let ((x (fate-agents--rank a)) (y (fate-agents--rank b)))
-                  (or (< x y)
-                      (and (= x y) (< (fate-agents--since a) (fate-agents--since b)))))))))
+                  (cond ((/= x y) (< x y))
+                        ;; Of the idle ones, the latest matter, and of the
+                        ;; others those that have been there for longest.
+                        ((eq (fate-agents--state a) 'idle)
+                         (> (fate-agents--since a) (fate-agents--since b)))
+                        (t (< (fate-agents--since a) (fate-agents--since b)))))))))
 
 (defun fate-agents--decide (session looking focused now)
   "Return how to tell of SESSION at time NOW: `echo', `popup' or nil.
@@ -788,6 +794,7 @@ Those that need you come first.  OPEN is a function that goes there."
   "RET" #'fate/agents-open
   "<mouse-2>" #'fate/agents-open
   "d" #'fate/agents-clear
+  "x" #'fate/agents-stop
   "g" #'fate/agents-refresh)
 
 (define-derived-mode fate-agents-list-mode tabulated-list-mode "Agents"
@@ -801,7 +808,8 @@ Those that need you come first.  OPEN is a function that goes there."
         mode-line-format
         (mapconcat (pcase-lambda (`(,key . ,what))
                      (concat "  " (propertize key 'face 'help-key-binding) " " what))
-                   '(("RET" . "open") ("d" . "clear") ("g" . "refresh") ("q" . "close"))
+                   '(("RET" . "open") ("d" . "clear") ("x" . "stop")
+                     ("g" . "refresh") ("q" . "close"))
                    ""))
   (setq-local cursor-type nil)
   (tabulated-list-init-header)
@@ -810,7 +818,14 @@ Those that need you come first.  OPEN is a function that goes there."
 (defun fate-agents--print ()
   "Draw the list, in the current buffer."
   (setq tabulated-list-entries (mapcar #'fate-agents--entry fate-agents--sessions))
-  (tabulated-list-print t)
+  (let ((key (tabulated-list-get-id))
+        (line (line-number-at-pos)))
+    (tabulated-list-print t)
+    ;; Below the last session, or on one that is gone, that goes to the top.
+    (unless (and key (equal key (tabulated-list-get-id)))
+      (goto-char (point-min))
+      (forward-line (1- line))
+      (when (eobp) (forward-line -1))))
   (when (null tabulated-list-entries)
     (let ((inhibit-read-only t))
       (insert (cond (fate-agents--checked "  No Claude sessions are running.")
@@ -851,6 +866,24 @@ Those that need you come first.  OPEN is a function that goes there."
     (fate-agents--popup 'done nil)
     (fate-agents--popup 'waiting nil)
     (fate-agents--redisplay)))
+
+(defun fate/agents-stop ()
+  "End the process of the session at point, and keep the conversation.
+An idle session still watches files and takes memory."
+  (interactive nil fate-agents-list-mode)
+  (let* ((session (fate-agents--at-point))
+         (pid (car (fate-agents--key session))))
+    (when (eq (fate-agents--state session) 'working)
+      (user-error "This session is still working"))
+    (when (y-or-n-p (format "Stop %s, and what it runs in the background? "
+                            (fate-agents--name session)))
+      ;; It may have ended by now, and its PID be that of another program.
+      (unless (equal (alist-get 'sessionId (fate-agents--file pid))
+                     (fate-agents--id session))
+        (user-error "This session is gone already"))
+      (unless (eql 0 (signal-process pid 'SIGTERM))
+        (user-error "Could not stop process %d" pid))
+      (message "Stopped %s; its conversation is kept" (fate-agents--name session)))))
 
 (defun fate/agents-refresh ()
   "Check on the sessions now."

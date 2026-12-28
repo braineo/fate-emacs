@@ -149,6 +149,17 @@ Return how each was told of.  LOOKING and FOCUSED are as for
    (fate-agents--merge (list (fa-test--raw "idle" nil 1)) 4)
    (should (length= fate-agents--sessions 1))))
 
+(ert-deftest fa-test-order-idle ()
+  "The latest idle session comes first, but the longest working one."
+  (dolist (case '(("idle" 3 2 1) ("busy" 1 2 3)))
+    (fa-test--with
+     (let (raws)
+       (dotimes (n 3)
+         (setq raws (append raws (list (fa-test--raw (car case) nil (1+ n)))))
+         (fate-agents--merge raws n)))
+     (should (equal (mapcar (lambda (s) (car (fate-agents--key s))) fate-agents--sessions)
+                    (cdr case))))))
+
 (ert-deftest fa-test-popups ()
   "Sessions share a notification, that follows them and does what it says."
   (fa-test--with
@@ -271,6 +282,16 @@ Return how each was told of.  LOOKING and FOCUSED are as for
      (should (= fate-agents--failures 0))
      (should-not fate-agents--sessions))))
 
+(ert-deftest fa-test-no-process ()
+  "A stopped background session has no process, and does not hide the others."
+  (let (fate-agents--sessions)
+    (cl-letf (((symbol-function 'fate-agents--panes) #'ignore))
+      (fate-agents--merge (list '((id . "a") (kind . "background") (startedAt . 1)
+                                  (sessionId . "a") (cwd . "/src") (state . "blocked"))
+                                (fa-test--raw "busy"))
+                          0))
+    (should (equal (mapcar #'fate-agents--key fate-agents--sessions) '((1 . 1))))))
+
 (ert-deftest fa-test-list ()
   "The list keeps to the session at point, and clears what is done."
   (fa-test--with
@@ -296,5 +317,52 @@ Return how each was told of.  LOOKING and FOCUSED are as for
            (fate/agents-open)
            (should (equal opened pid))
            (should-not (get-buffer-window fate-agents--buffer))))))))
+
+(ert-deftest fa-test-list-keeps-line ()
+  "A refresh does not go to the top if there is no session at point to keep to."
+  (fa-test--with
+   (let ((fate-agents--checked t) (fate-agents-mode t))
+     (cl-flet ((show (&rest pids)
+                 (fate-agents--merge (mapcar (lambda (pid) (fa-test--raw "idle" nil pid)) pids) 0)
+                 (fate-agents--redisplay)
+                 (car (tabulated-list-get-id))))
+       (save-window-excursion
+         (fate/agents)
+         (show 1 2 3 4)
+         ;; Below the last one
+         (goto-char (point-max))
+         (should (equal (show 1 2 3 4) 4))
+         ;; On one that is gone, in the middle and at the end
+         (goto-char (point-min))
+         (forward-line 1)
+         (should (equal (show 1 3 4) 3))
+         (goto-char (point-max))
+         (forward-line -1)
+         (should (equal (show 1 3) 3))
+         (should-not (show)))))))
+
+(ert-deftest fa-test-stop ()
+  "Only the process of a session that is not working is stopped, once confirmed."
+  (fa-test--with
+   (let ((fate-agents--checked t) (fate-agents-mode t) (id "id") (yes t) stopped)
+     (cl-letf (((symbol-function 'signal-process)
+                (lambda (pid signal) (push (list pid signal) stopped) 0))
+               ((symbol-function 'fate-agents--file) (lambda (_) `((sessionId . ,id))))
+               ((symbol-function 'y-or-n-p) (lambda (_) yes)))
+       (save-window-excursion
+         (fate/agents)
+         (fate-agents--merge (list (fa-test--raw "busy" nil 7)) 0)
+         (fate-agents--redisplay)
+         (should-error (fate/agents-stop) :type 'user-error)
+         (fate-agents--merge (list (fa-test--raw "idle" nil 7)) 2)
+         (setq yes nil)
+         (fate/agents-stop)
+         ;; Another program has the PID by now.
+         (setq yes t id "other")
+         (should-error (fate/agents-stop) :type 'user-error)
+         (should-not stopped)
+         (setq id "id")
+         (fate/agents-stop)
+         (should (equal stopped '((7 SIGTERM)))))))))
 
 ;;; test-fate-agents.el ends here
