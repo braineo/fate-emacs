@@ -365,4 +365,71 @@ Return how each was told of.  LOOKING and FOCUSED are as for
          (fate/agents-stop)
          (should (equal stopped '((7 SIGTERM)))))))))
 
+(ert-deftest fa-test-filter ()
+  "The list shows what matches, also once drawn anew, and all when opened."
+  (fa-test--with
+   (let ((fate-agents--checked t) (fate-agents-mode t) (fate-agents--filter "")
+         (completion-styles '(substring)))
+     (cl-flet ((shown () (mapcar #'caar tabulated-list-entries)))
+       (save-window-excursion
+         (fate/agents)
+         (fate-agents--merge (mapcar (lambda (pid) (fa-test--raw "busy" nil pid)) '(1 2 3)) 0)
+         (fate-agents--set-filter "session 2")
+         (should (equal (shown) '(2)))
+         (should (equal (car (tabulated-list-get-id)) 2))
+         ;; What matches is highlighted, in its own column.
+         (pcase-let ((`[,_ ,_ ,project ,name ,_] (cadar tabulated-list-entries)))
+           (should (equal (substring-no-properties name) "Session 2"))
+           (should (get-text-property 0 'face name))
+           (should-not (get-text-property 0 'face project)))
+         (fate-agents--redisplay)
+         (should (equal (shown) '(2)))
+         (fate-agents--set-filter "nothing")
+         (should (string-search "No session matches" (buffer-string)))
+         (fate/agents)
+         (should (equal (shown) '(1 2 3))))))))
+
+(ert-deftest fa-test-last-recap ()
+  "The recap of the last turn is what it says, or else how its last text begins."
+  (let* ((assistant "{\"type\":\"assistant\",\"message\":{\"content\":[%s]}}\n")
+         (text (lambda (what)
+                 (format assistant (format "{\"type\":\"text\",\"text\":\"%s\"}" what))))
+         (recap (format assistant "{\"type\":\"tool_use\",\"name\":\"mcp__ccd_turn__wrap_up\",\"input\":{\"recap\":\"Recap\"}}"))
+         (tool (format assistant "{\"type\":\"tool_use\",\"name\":\"Bash\"}"))
+         (user "{\"type\":\"user\",\"message\":{\"content\":\"yes\"}}\n"))
+    (dolist (case `((,(concat user recap (funcall text "Long")) . "Recap")
+                    ;; Of an earlier turn
+                    (,(concat recap (funcall text "Old") user (funcall text "New") tool) . "New")
+                    ;; Nothing was said in this turn yet.
+                    (,(concat recap (funcall text "Old") user tool "cut") . "Recap")
+                    (,(string-trim (funcall text "**One** `x`\\n\\nTwo")) . "One x")
+                    (,user . nil)
+                    ("" . nil)))
+      (with-temp-buffer
+        (insert (car case))
+        (should (equal (fate-agents--last-recap) (cdr case)))))
+    (with-temp-buffer
+      (insert (funcall text (make-string 1000 ?a)))
+      (should (length= (fate-agents--last-recap) 300)))))
+
+(ert-deftest fa-test-folder ()
+  "The directory of the session is shown in Magit, or in Dired without a repository."
+  (fa-test--with
+   (let ((fate-agents--checked t) (fate-agents-mode t)
+         (directory (file-name-as-directory (make-temp-file "fate-agents" t))) shown)
+     (cl-letf (((symbol-function 'magit-status) (lambda (dir) (push (list 'magit dir) shown)))
+               ((symbol-function 'dired) (lambda (dir) (push (list 'dired dir) shown))))
+       (save-window-excursion
+         (fate/agents)
+         (fate-agents--merge (list `((cwd . ,directory) ,@(fa-test--raw "idle"))) 0)
+         (fate-agents--redisplay)
+         (fate/agents-folder)
+         (make-directory (expand-file-name ".git" directory))
+         (fate/agents)
+         (fate/agents-folder)
+         (delete-directory directory t)
+         (fate/agents)
+         (should-error (fate/agents-folder) :type 'user-error)
+         (should (equal shown `((magit ,directory) (dired ,directory)))))))))
+
 ;;; test-fate-agents.el ends here

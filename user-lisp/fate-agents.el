@@ -48,6 +48,8 @@
 (require 'xml)
 (require 'nerd-icons nil t)
 
+(declare-function magit-status "magit-status")
+
 (declare-function nerd-icons-mdicon "nerd-icons" (icon-name &rest args))
 
 (defgroup fate-agents nil
@@ -106,6 +108,7 @@
 (defvar fate-agents-update-hook nil "Functions to call after each check.")
 
 (defconst fate-agents--buffer "*fate-agents*")
+(defvar fate-agents--filter "" "What the sessions in the list have to match.")
 
 
 ;;; What the sessions are doing
@@ -248,8 +251,8 @@ LOOKING is non-nil if the session is in front, FOCUSED if Emacs is."
         (insert-file-contents file)
         (json-parse-buffer :object-type 'alist :null-object nil)))))
 
-(defun fate-agents--read-question (session)
-  "Return the question that the last turn of SESSION ended with, or nil."
+(defun fate-agents--read-transcript (session read)
+  "Return what READ does in a buffer with the end of the transcript of SESSION."
   (when-let* ((id (fate-agents--id session))
               (file (car (file-expand-wildcards
                           (expand-file-name (format "projects/*/%s.jsonl" id)
@@ -265,15 +268,23 @@ LOOKING is non-nil if the session is in front, FOCUSED if Emacs is."
           ;; What is left of the first line can be JSON of another kind.
           (when (> start 0)
             (delete-region (point-min) (pos-bol 2))))
-        (fate-agents--last-question)))))
+        (funcall read)))))
+
+(defun fate-agents--read-question (session)
+  "Return the question that the last turn of SESSION ended with, or nil."
+  (fate-agents--read-transcript session #'fate-agents--last-question))
+
+(defun fate-agents--parse-row ()
+  "Return the row of a transcript at point, or nil if it is not JSON."
+  (ignore-errors (json-parse-buffer :object-type 'alist :array-type 'list
+                                    :null-object nil :false-object nil)))
 
 (defun fate-agents--last-question ()
   "Return the unanswered question in the transcript in the current buffer."
   (let (question)
     (goto-char (point-min))
     (while (not (eobp))
-      (let* ((row (ignore-errors (json-parse-buffer :object-type 'alist :array-type 'list
-                                                    :null-object nil :false-object nil)))
+      (let* ((row (fate-agents--parse-row))
              (content (alist-get 'content (alist-get 'message row))))
         (pcase (alist-get 'type row)
           ("user"
@@ -286,6 +297,36 @@ LOOKING is non-nil if the session is in front, FOCUSED if Emacs is."
                (setq question (alist-get 'ask (alist-get 'input part))))))))
       (forward-line))
     question))
+
+(defun fate-agents--last-recap ()
+  "Return what Claude said last in the transcript in the current buffer, in short.
+That is the recap it ended its turn with, or else how its last text begins."
+  (let (text recap done)
+    (goto-char (point-max))
+    (unless (bolp) (insert "\n"))
+    (while (and (not recap) (not done) (zerop (forward-line -1)))
+      (let* ((row (save-excursion (fate-agents--parse-row)))
+             (content (alist-get 'content (alist-get 'message row))))
+        (pcase (alist-get 'type row)
+          ;; A recap from before that is of an earlier turn.
+          ("user"
+           (when (or (stringp content)
+                     (seq-some (lambda (part) (equal (alist-get 'type part) "text")) content))
+             (setq done text)))
+          ("assistant"
+           (dolist (part (and (listp content) (reverse content)))
+             (cond
+              ((equal (alist-get 'name part) "mcp__ccd_turn__wrap_up")
+               (setq recap (alist-get 'recap (alist-get 'input part))))
+              ((and (not text) (equal (alist-get 'type part) "text")
+                    (not (string-blank-p (alist-get 'text part))))
+               (setq text (alist-get 'text part)))))))))
+    (or recap
+        (and text
+             (truncate-string-to-width
+              (replace-regexp-in-string "[*`]" ""
+                                        (car (split-string (string-trim text) "\n[ \t]*\n")))
+              300 nil nil t)))))
 
 (defun fate-agents--parent-process (pid)
   "Return the process of this Emacs that PID is, or runs in, or nil."
@@ -776,18 +817,39 @@ Those that need you come first.  OPEN is a function that goes there."
                   (lambda () (fate-agents--open session))))
           fate-agents--sessions))
 
+(defun fate-agents--match (texts)
+  "Return TEXTS with what matches the filter highlighted, or nil if none does.
+They are matched as one, by `completion-styles'."
+  (if (string-empty-p fate-agents--filter)
+      texts
+    (let* ((completion-ignore-case t)
+           (completion-lazy-hilit nil)
+           (found (completion-all-completions fate-agents--filter
+                                              (list (string-join texts " ")) nil
+                                              (length fate-agents--filter)))
+           (start 0))
+      (when (consp found)
+        (mapcar (lambda (text)
+                  (prog1 (substring (car found) start (+ start (length text)))
+                    (cl-incf start (1+ (length text)))))
+                texts)))))
+
 (defun fate-agents--entry (session)
-  "Return the row of SESSION."
+  "Return the row of SESSION, or nil if it does not match the filter."
   (let ((face (and (eq (fate-agents--state session) 'idle) 'shadow)))
-    (list (fate-agents--key session)
-          (vconcat
-           (list (fate-agents--state-text session))
-           (mapcar (lambda (text) (propertize text 'face face))
-                   (list (fate-agents--duration
-                          (- (float-time) (fate-agents--since session)))
-                         (fate-agents--project session)
-                         (fate-agents--name session)
-                         (fate-agents--where session)))))))
+    (pcase (fate-agents--match
+            (cons (fate-agents--state-text session)
+                  (mapcar (lambda (text) (propertize text 'face face))
+                          (list (fate-agents--project session)
+                                (fate-agents--name session)
+                                (fate-agents--where session)))))
+      (`(,state . ,texts)
+       (list (fate-agents--key session)
+             (vconcat (list state
+                            (propertize (fate-agents--duration
+                                         (- (float-time) (fate-agents--since session)))
+                                        'face face))
+                      texts))))))
 
 (defvar-keymap fate-agents-list-mode-map
   :parent tabulated-list-mode-map
@@ -795,6 +857,11 @@ Those that need you come first.  OPEN is a function that goes there."
   "<mouse-2>" #'fate/agents-open
   "d" #'fate/agents-clear
   "x" #'fate/agents-stop
+  "SPC" #'fate/agents-peek
+  "f" #'fate/agents-folder
+  "/" #'fate/agents-search
+  ;; That loses the lines it found when the list is drawn anew.
+  "<remap> <consult-line>" #'fate/agents-search
   "g" #'fate/agents-refresh)
 
 (define-derived-mode fate-agents-list-mode tabulated-list-mode "Agents"
@@ -806,18 +873,24 @@ Those that need you come first.  OPEN is a function that goes there."
                                ("Where" 14 nil)]
         tabulated-list-padding 1
         mode-line-format
-        (mapconcat (pcase-lambda (`(,key . ,what))
-                     (concat "  " (propertize key 'face 'help-key-binding) " " what))
-                   '(("RET" . "open") ("d" . "clear") ("x" . "stop")
-                     ("g" . "refresh") ("q" . "close"))
-                   ""))
+        (list
+         '(:eval (unless (string-empty-p fate-agents--filter)
+                   (concat "  " (propertize (string-replace "%" "%%" fate-agents--filter)
+                                            'face 'warning))))
+         (mapconcat (pcase-lambda (`(,key . ,what))
+                      (concat "  " (propertize key 'face 'help-key-binding) " " what))
+                    '(("RET" . "open") ("SPC" . "peek") ("f" . "folder")
+                      ("d" . "clear") ("x" . "stop") ("/" . "search")
+                      ("g" . "refresh") ("q" . "close"))
+                    "")))
   (setq-local cursor-type nil)
   (tabulated-list-init-header)
   (hl-line-mode))
 
 (defun fate-agents--print ()
   "Draw the list, in the current buffer."
-  (setq tabulated-list-entries (mapcar #'fate-agents--entry fate-agents--sessions))
+  (setq tabulated-list-entries (delq nil (mapcar #'fate-agents--entry
+                                                 fate-agents--sessions)))
   (let ((key (tabulated-list-get-id))
         (line (line-number-at-pos)))
     (tabulated-list-print t)
@@ -828,7 +901,8 @@ Those that need you come first.  OPEN is a function that goes there."
       (when (eobp) (forward-line -1))))
   (when (null tabulated-list-entries)
     (let ((inhibit-read-only t))
-      (insert (cond (fate-agents--checked "  No Claude sessions are running.")
+      (insert (cond (fate-agents--sessions "  No session matches.")
+                    (fate-agents--checked "  No Claude sessions are running.")
                     ((> fate-agents--failures 0) (concat "  " fate-agents--failure "."))
                     (t "  Checking…")))
       (goto-char (point-min))))
@@ -867,6 +941,32 @@ Those that need you come first.  OPEN is a function that goes there."
     (fate-agents--popup 'waiting nil)
     (fate-agents--redisplay)))
 
+(defun fate/agents-peek ()
+  "Say in short what the session at point did last, and what it asks."
+  (interactive nil fate-agents-list-mode)
+  (let* ((session (fate-agents--at-point))
+         (question (fate-agents--question session))
+         (recap (fate-agents--read-transcript session #'fate-agents--last-recap))
+         (message-log-max nil))
+    (message "%s" (string-join
+                   (delq nil (list (propertize (fate-agents--name session) 'face 'bold)
+                                   (or recap "Claude has said nothing lately.")
+                                   (and question
+                                        (propertize (concat "● " question) 'face 'warning))))
+                   "\n"))))
+
+(defun fate/agents-folder ()
+  "Close the list and show the directory of the session at point.
+In Magit if it is in a repository, and else in Dired."
+  (interactive nil fate-agents-list-mode)
+  (let ((directory (fate-agents--cwd (fate-agents--at-point))))
+    (unless (and directory (file-directory-p directory))
+      (user-error "There is no directory %s" directory))
+    (quit-window)
+    (if (locate-dominating-file directory ".git")
+        (magit-status directory)
+      (dired directory))))
+
 (defun fate/agents-stop ()
   "End the process of the session at point, and keep the conversation.
 An idle session still watches files and takes memory."
@@ -885,6 +985,36 @@ An idle session still watches files and takes memory."
         (user-error "Could not stop process %d" pid))
       (message "Stopped %s; its conversation is kept" (fate-agents--name session)))))
 
+(defun fate-agents--set-filter (filter)
+  "Show only the sessions that match FILTER, in the current buffer."
+  (unless (equal filter fate-agents--filter)
+    (setq fate-agents--filter filter)
+    (fate-agents--print)
+    (goto-char (point-min))
+    (when hl-line-mode (hl-line-highlight))
+    (force-mode-line-update)))
+
+(defun fate/agents-search ()
+  "Narrow the list while typing, by state, project, name and place.
+It stays so until it is searched for nothing, or opened anew."
+  (interactive nil fate-agents-list-mode)
+  (let ((window (selected-window))
+        (before fate-agents--filter)
+        done)
+    (unwind-protect
+        (minibuffer-with-setup-hook
+            (lambda ()
+              (add-hook 'post-command-hook
+                        (lambda ()
+                          (let ((filter (minibuffer-contents-no-properties)))
+                            (with-selected-window window
+                              (fate-agents--set-filter filter))))
+                        nil t))
+          (read-from-minibuffer "Search: " before)
+          (setq done t))
+      (unless done
+        (with-selected-window window (fate-agents--set-filter before))))))
+
 (defun fate/agents-refresh ()
   "Check on the sessions now."
   (interactive nil fate-agents-list-mode)
@@ -898,6 +1028,7 @@ An idle session still watches files and takes memory."
   (let ((buffer (get-buffer-create fate-agents--buffer)))
     (with-current-buffer buffer
       (unless (derived-mode-p 'fate-agents-list-mode) (fate-agents-list-mode))
+      (setq fate-agents--filter "")
       (fate-agents--print)
       (goto-char (point-min)))
     (select-window
