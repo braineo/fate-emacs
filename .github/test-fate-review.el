@@ -54,6 +54,18 @@ index 0000000..6666666
 Binary files /dev/null and b/pic.png differ
 ")
 
+(ert-deftest frv-test-fontify-long-line ()
+  "Code is colored, but not a hunk with a line so long that it is cut."
+  (skip-unless frv-test--usable)
+  (let* ((code "(defun f ())")
+         (long (concat "(defun g () \"" (make-string 3000 ?x) "\")"))
+         (lines (fate/review--fontify-code (concat code "\n" long "\n")
+                                           'emacs-lisp-mode '((0 . 1) (1 . 2))
+                                           nil nil)))
+    (should (get-text-property 1 'font-lock-face (aref lines 0)))
+    (should-not (get-text-property 1 'font-lock-face (aref lines 1)))
+    (should (string-suffix-p "more characters" (aref lines 1)))))
+
 (ert-deftest frv-test-parse-diff ()
   "A patch is parsed into files and the positions the forges expect."
   (skip-unless frv-test--usable)
