@@ -447,8 +447,7 @@ Return how each was told of.  LOOKING and FOCUSED are as for
   "What is in front on macOS is the session shown last, or the focused pane."
   (let* ((home (make-temp-file "fate-agents" t))
          (process-environment (cons (concat "HOME=" home) process-environment))
-         (directory (expand-file-name
-                     "Library/Application Support/Claude/claude-code-sessions/a/b" home))
+         (log (expand-file-name "Library/Logs/Claude/main.log" home))
          (desktop (make-fate-agents-session :place '(desktop "local_2")))
          (terminal (make-fate-agents-session :place '(wezterm "pts2")))
          (bundle "com.anthropic.claudefordesktop"))
@@ -460,20 +459,21 @@ Return how each was told of.  LOOKING and FOCUSED are as for
                      (if what '(((focused_pane_id . 1) (idle_time (secs . 9)))
                                 ((focused_pane_id . 6) (idle_time (secs . 2))))
                        fa-test--panes))))
-          (make-directory directory t)
-          (pcase-dolist (`(,name . ,text)
-                         '(("local_1" . "{\"lastFocusedAt\":5}")
-                           ("local_2" . "{\"title\":\"\\\"lastFocusedAt\\\":1\",\"lastFocusedAt\":70}")
-                           ("local_3" . "{}")))
-            (write-region text nil (expand-file-name (concat name ".json") directory)
-                          nil 'quiet))
+          (should-not (fate-agents--mac-session))
+          (make-directory (file-name-directory log) t)
+          (dolist (id '("local_1" "null" "local_2"))
+            (write-region (format "2026 [info] setFocusedSession: sessionId=%s\nother\n" id)
+                          nil log t 'quiet))
           (let ((in-front (fate-agents--in-front (fate-agents--mac-front) nil)))
             (should (funcall in-front desktop))
             (should-not (funcall in-front terminal)))
           (setq bundle "com.github.wez.wezterm")
           (let ((in-front (fate-agents--in-front (fate-agents--mac-front) nil)))
             (should (funcall in-front terminal))
-            (should-not (funcall in-front desktop))))
+            (should-not (funcall in-front desktop)))
+          ;; The app shows something else than a session.
+          (write-region "setFocusedSession: sessionId=null\n" nil log t 'quiet)
+          (should-not (fate-agents--mac-session)))
       (delete-directory home t))))
 
 (ert-deftest fa-test-mac-popup ()
@@ -490,5 +490,84 @@ Return how each was told of.  LOOKING and FOCUSED are as for
          (should (equal scripts '("display notification \"emacs\" with title \"● a \\\"b\\\" \\\\ & c asks you\" sound name \"Glass\"")))
          (should-not (fate-agents--popped session))
          (should (fate-agents--needs-p session)))))))
+
+;;; Sending
+
+(ert-deftest fa-test-choose ()
+  "The sessions of the checkout come first, and a new one if it has none."
+  (fa-test--with
+   (let ((here (make-temp-file "fate-agents" t)) default choices)
+     (unwind-protect
+         (cl-letf (((symbol-function 'completing-read)
+                    (lambda (_ table &rest args)
+                      (setq default (nth 4 args) choices (all-completions "" table))
+                      default)))
+           (should-not (fate-agents-choose here "New"))
+           (should-not choices)
+           (make-directory (expand-file-name ".git" here))
+           (make-directory (expand-file-name "sub" here))
+           (fate-agents--merge (list (fa-test--raw "busy" nil 1)) 0)
+           (should-not (fate-agents-choose here "New"))
+           (should (equal default "New"))
+           (fate-agents--merge
+            (list (fa-test--raw "busy" nil 1)
+                  `((cwd . ,(expand-file-name "sub" here)) ,@(fa-test--raw "idle" nil 2)))
+            2)
+           (should (equal (car (fate-agents--key (fate-agents-choose here "New"))) 2))
+           (should (string-prefix-p "Session 2  (sub, idle" (car choices)))
+           (should (equal (length choices) 3)))
+       (delete-directory here t)))))
+
+(ert-deftest fa-test-send ()
+  "The text is pasted where the session is, and can not end the paste itself."
+  (let ((text "a\n\e[201~b") (clean "a\n[201~b") kill-ring opened sent)
+    (cl-letf (((symbol-function 'kill-new) (lambda (text) (push text kill-ring)))
+              ((symbol-function 'fate-agents--open) (lambda (_) (setq opened t)))
+              ((symbol-function 'fate-agents--panes) (lambda () fa-test--panes))
+              ((symbol-function 'process-live-p) (lambda (_) t))
+              ((symbol-function 'process-send-string) (lambda (_ text) (push text sent)))
+              ((symbol-function 'fate-agents--mac-paste) (lambda (id) (push id sent)))
+              ((symbol-function 'fate-agents--wezterm)
+               (lambda (&rest args) (push args sent) "")))
+      (pcase-dolist (`(,place ,mac ,expected)
+                     `(((emacs process) nil ,(concat "\e[200~" clean "\e[201~"))
+                       ((wezterm "pts2") nil ("send-text" "--pane-id" "6" "--" ,clean))
+                       ((desktop "local_1") t "local_1")
+                       ((desktop "local_1") nil nil)))
+        (let ((IS-MAC mac))
+          (setq sent nil opened nil)
+          (should (stringp (fate-agents-send (make-fate-agents-session :place place) text)))
+          (with-timeout (2) (while (not opened) (sit-for 0.01)))
+          (should opened)
+          (should (equal (car sent) expected))
+          (should (equal (car kill-ring) clean))))
+      ;; Not into a question, and not nowhere.
+      (setq sent nil opened nil)
+      (should-error (fate-agents-send (make-fate-agents-session
+                                       :place '(wezterm "pts2") :need "permission prompt")
+                                      text)
+                    :type 'user-error)
+      (should-error (fate-agents-send (make-fate-agents-session) text) :type 'user-error)
+      (should-not (or sent opened)))))
+
+;; Only that it is what it should be: to run it would press the keys.
+(ert-deftest fa-test-mac-paste ()
+  "The script asks if the application in front is Claude, and not if true is."
+  (skip-unless (executable-find "osadecompile"))
+  (let ((file (make-temp-file "fate-agents" nil ".scpt")) command)
+    (unwind-protect
+        (cl-letf (((symbol-function 'fate-agents--mac-front)
+                   (lambda () '("com.anthropic.claudefordesktop" . "local_1")))
+                  ((symbol-function 'make-process)
+                   (lambda (&rest args)
+                     (kill-buffer (plist-get args :buffer))
+                     (setq command (plist-get args :command)))))
+          (fate-agents--mac-paste "local_1")
+          (should (eql 0 (apply #'call-process "osacompile" nil nil nil "-o" file
+                                (cdr command))))
+          (should-not (string-search "(true is not"
+                                     (shell-command-to-string
+                                      (concat "osadecompile " file)))))
+      (delete-file file))))
 
 ;;; test-fate-agents.el ends here

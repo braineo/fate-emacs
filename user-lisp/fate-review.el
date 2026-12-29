@@ -2073,35 +2073,58 @@ Do not insert its diff yet if HIDE is non-nil."
 
 (defun fate/review--where ()
   "Return what point is on, for `fate/review--goto'."
-  (let ((file (fate/review--file-section)))
+  (let* ((file (fate/review--file-section))
+         ;; Below a line, as in a thread, that line: the thread may go.
+         (row (and file
+                   (if (get-text-property (pos-bol) 'fate-review-row)
+                       (pos-bol)
+                     (let ((end (previous-single-property-change
+                                 (pos-bol) 'fate-review-row nil (oref file start))))
+                       (and (> end (oref file start))
+                            (save-excursion (goto-char (1- end)) (pos-bol)))))))
+         ;; How far down the window it is, to redraw it right there.
+         (down (lambda (pos)
+                 (and-let* ((pos)
+                            (window (get-buffer-window))
+                            (_(pos-visible-in-window-p pos window)))
+                   (with-selected-window window
+                     (count-screen-lines (window-start) pos))))))
     (list (and file (oref file value))
           (plist-get (fate/review--thread-at-point) :id)
-          (get-text-property (pos-bol) 'fate-review-row)
+          (and row (get-text-property row 'fate-review-row))
           (current-column)
-          ;; How far down the window it is, to redraw it right there.
-          (and-let* ((window (get-buffer-window))
-                     (_(pos-visible-in-window-p (point) window)))
-            (with-selected-window window
-              (count-screen-lines (window-start) (pos-bol)))))))
+          (funcall down (pos-bol))
+          (funcall down row))))
 
 (defun fate/review--goto (where)
   "Move point back to WHERE it was: the same thread, or line of the diff,
-and as far down the window.  Magit only gets as far as the section,
-which here is a whole file."
-  (pcase-let* ((`(,path ,id ,row ,column ,down) where)
+and as far down the window.  A thread that is gone leaves the line it was
+on, and a line that is gone the next one.  Magit only gets as far as the
+section, which here is a whole file."
+  (pcase-let* ((`(,path ,id ,row ,column ,down ,row-down) where)
                (file (and path (fate/review--section 'fate-review-file-section
                                                      path)))
-               (pos (and file row
-                         (fate/review--find-row file (##equal % row)))))
-    (cond
-      (id (magit-map-sections
-           (lambda (section)
-             (when (and (fate-review-thread-section-p section)
-                        (equal (plist-get (oref section value) :id) id))
-               (fate/review--goto-thread section)))))
-      (pos (goto-char pos)
-           (move-to-column column))
-      (file (goto-char (oref file start))))
+               (thread nil))
+    (when id
+      (magit-map-sections
+       (lambda (section)
+         (when (and (fate-review-thread-section-p section)
+                    (equal (plist-get (oref section value) :id) id))
+           (setq thread section)))))
+    (if thread
+        (fate/review--goto-thread thread)
+      (if-let* ((pos (and file row
+                          (or (fate/review--find-row file (##equal % row))
+                              (fate/review--find-row
+                               file (##if-let* ((new (cdr row)))
+                                        (>= (or (cdr %) -1) new)
+                                      (>= (or (car %) -1) (car row))))))))
+          (progn (goto-char pos)
+                 (if id
+                     (setq down (or row-down down))
+                   (move-to-column column)))
+        (when file
+          (goto-char (oref file start)))))
     ;; What was being read stays where it was on the screen, however
     ;; much has come or gone above it.
     (when-let* ((down)
@@ -3063,16 +3086,50 @@ submit again later"))
 
 ;;; Code agent
 
-(defcustom fate/review-agent #'fate/review-agent-claude-code-ide
+(defcustom fate/review-agent #'fate/review-agent-claude
   "Function that hands a code agent a prompt, the comments to address.
 It is called with the prompt, in the checkout the comments are about,
 so that an agent can be found by its project.  It may return a note
 on how that went, shown after what was handed.  `kill-new' leaves the
 prompt to be pasted into any agent."
-  :type '(choice (function-item fate/review-agent-claude-code-ide)
+  :type '(choice (function-item fate/review-agent-claude)
+                 (function-item fate/review-agent-claude-desktop)
+                 (function-item fate/review-agent-claude-code-ide)
                  (function-item kill-new)
                  function)
   :group 'forge)
+
+(defvar IS-MAC)                         ; in fate-const
+
+(declare-function fate-agents-choose "fate-agents")
+(declare-function fate-agents-send "fate-agents")
+
+(defun fate/review-agent-claude (prompt)
+  "Paste PROMPT in a running Claude session, be it in the desktop app or not.
+Or open a new one in the desktop app, as when `fate-agents-mode' has none."
+  (require 'fate-agents)
+  (if-let* ((session (fate-agents-choose default-directory
+                                         "New session in Claude desktop")))
+      (fate-agents-send session prompt)
+    (fate/review-agent-claude-desktop prompt)))
+
+(defun fate/review-agent-claude-desktop (prompt)
+  "Open a new session of the Claude desktop app here, with PROMPT filled in.
+The app has you confirm the folder, and leaves it to you to send it.
+PROMPT is on the kill ring as well.
+See URL `https://support.claude.com/en/articles/14729294'."
+  (kill-new prompt)
+  ;; The app cuts what is longer than 14336 UTF-16 units, without a word.
+  (when (> (length (encode-coding-string prompt 'utf-16le)) (* 2 14000))
+    (let ((coding-system-for-write 'utf-8))
+      (setq prompt (format "Read %s and do what it says."
+                           (make-temp-file "fate-review" nil ".md" prompt)))))
+  (call-process (if IS-MAC "open" "xdg-open") nil 0 nil
+                (format "claude://code/new?folder=%s&q=%s"
+                        (url-hexify-string
+                         (directory-file-name (expand-file-name default-directory)))
+                        (url-hexify-string prompt)))
+  "press RET in Claude to send it")
 
 (declare-function claude-code-ide--resolve-session "ext:claude-code-ide")
 (declare-function claude-code-ide-send-prompt "ext:claude-code-ide")
@@ -3191,9 +3248,10 @@ checkout; see `fate/review-agent'."
     (when (or item (y-or-n-p (format "Hand %s to the agent? "
                                      (fate/review--count (length items)
                                                          "comment"))))
-      (fate/review--agent items)
-      (when (fate/review--local-p)
-        (fate/review--update)))))
+      (let ((path (and item (fate/review--path item))))
+        (fate/review--agent items)
+        (when (fate/review--local-p)
+          (fate/review--update path))))))
 
 ;;; Commands
 

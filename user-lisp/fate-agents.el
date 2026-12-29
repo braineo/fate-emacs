@@ -436,22 +436,20 @@ A window with several tabs says \"[2/3] title\"."
 ;;; macOS
 
 (defun fate-agents--mac-session ()
-  "Return the id of the session the desktop app has shown last."
-  ;; shortcut: that is also taken to be in front when the app shows something
-  ;; else than a session, as its title is not to be had without a permission.
-  (let ((latest 0) id)
-    (dolist (file (file-expand-wildcards
-                   (expand-file-name "~/Library/Application Support/Claude/\
-claude-code-sessions/*/*/local_*.json"))
-                  id)
-      (with-temp-buffer
-        ;; Not parsed, as there can be many, and they are long.
-        (ignore-errors (insert-file-contents-literally file))
-        (when (re-search-forward "\"lastFocusedAt\": ?\\([0-9]+\\)" nil t)
-          (let ((focused (string-to-number (match-string 1))))
-            (when (> focused latest)
-              (setq latest focused
-                    id (file-name-base file)))))))))
+  "Return the id of the session the desktop app shows, or nil.
+Its log says so.  The time of the last look that it keeps with a session
+is no help: a side chat has its own, and it stays as it is when a session
+that already shows is opened."
+  (let ((file (expand-file-name "~/Library/Logs/Claude/main.log")))
+    (with-temp-buffer
+      ;; shortcut: with nothing in the last 2 MB, no session is in front.
+      (ignore-errors
+        (let ((size (file-attribute-size (file-attributes file))))
+          (insert-file-contents-literally file nil (max 0 (- size 2000000)) size)))
+      (goto-char (point-max))
+      (when (re-search-backward
+             "setFocusedSession: sessionId=\\(?:null\\|\\(local_[A-Za-z0-9-]+\\)\\)" nil t)
+        (match-string 1)))))
 
 (defun fate-agents--mac-tty ()
   "Return the terminal that has the keyboard in WezTerm."
@@ -829,6 +827,114 @@ NEW is non-nil if there is something to tell that it did not have."
      (message "No window found for %s, in %s.  Copied the command to resume it"
               (fate-agents--name session)
               (abbreviate-file-name (fate-agents--cwd session))))))
+
+
+;;; Sending
+
+(defun fate-agents-choose (directory new)
+  "Ask for a session to send to, or for NEW, the name of a new one.
+Return the session, or nil for a new one, as without asking if none runs.
+Those in the checkout of DIRECTORY come first."
+  (let* ((root (lambda (dir)
+                 (and dir (file-truename (or (locate-dominating-file dir ".git") dir)))))
+         (here (funcall root directory))
+         (sessions (seq-group-by
+                    (lambda (s) (equal (funcall root (fate-agents--cwd s)) here))
+                    fate-agents--sessions))
+         (choices (append
+                   (mapcar (lambda (s)
+                             ;; Two can have the same name.
+                             (cons (format "%s  (%s, %s, %d)" (fate-agents--name s)
+                                           (fate-agents--project s)
+                                           (string-trim (fate-agents--state-text s) "[ ●✓]+")
+                                           (car (fate-agents--key s)))
+                                   s))
+                           (append (alist-get t sessions) (alist-get nil sessions)))
+                   (list (list new))))
+         ;; Nothing here: not to have RET send it to another project.
+         (default (if (alist-get t sessions) (caar choices) new)))
+    (when (cdr choices)
+      (cdr (assoc (completing-read
+                   "Send to: "
+                   (lambda (string predicate action)
+                     (if (eq action 'metadata)
+                         '(metadata (display-sort-function . identity))
+                       (complete-with-action action choices string predicate)))
+                   nil t nil nil default)
+                  choices)))))
+
+(defun fate-agents--mac-paste (id &optional tries)
+  "Press Command-V in the desktop app once it shows the session ID.
+Give up after TRIES, 20 if nil.  macOS has to allow Emacs to do that, under
+Device Control and Data Access, which was Accessibility before macOS 27."
+  (let ((tries (or tries 20))
+        (by-hand (lambda (why) (message "Press ⌘V in Claude to paste it%s" why))))
+    (cond
+     ((equal (fate-agents--mac-front) (cons "com.anthropic.claudefordesktop" id))
+      (make-process
+       :name "fate-agents-paste" :noquery t :connection-type 'pipe
+       :buffer (generate-new-buffer " *fate-agents-paste*" t)
+       :command
+       ;; Not by `ns-do-applescript', as Emacs hangs while macOS asks to allow it.
+       (list "osascript"
+             "-e" "delay 0.5"
+             "-e" "tell application \"System Events\""
+             ;; It may be another one by now.
+             "-e" "if (bundle identifier of first process whose frontmost is true) is not \"com.anthropic.claudefordesktop\" then error \"not in front\""
+             "-e" "keystroke \"v\" using command down"
+             "-e" "end tell")
+       :sentinel
+       (lambda (process _)
+         (unless (process-live-p process)
+           (let ((said (with-current-buffer (process-buffer process)
+                         (string-trim (buffer-string)))))
+             (kill-buffer (process-buffer process))
+             (unless (eql 0 (process-exit-status process))
+               (funcall by-hand
+                        (if (string-match-p "(-?\\(1002\\|1719\\|1743\\|25211\\))" said)
+                            "; for Emacs to do so, allow it in System Settings, \
+Privacy & Security, Device Control and Data Access, and Automation"
+                          (concat ": " said)))))))))
+     ((> tries 0) (run-at-time 0.25 nil #'fate-agents--mac-paste id (1- tries)))
+     (t (funcall by-hand "")))))
+
+(defun fate-agents-send (session text)
+  "Go to SESSION and paste TEXT there, for you to send it.
+TEXT is on the kill ring as well.  Return a note on what is left to do."
+  ;; Else it would get to the question.
+  (when (fate-agents--need session)
+    (user-error "%s waits for an answer first" (fate-agents--name session)))
+  ;; ESC [ 200 ~ and ESC [ 201 ~ tell a terminal where a paste starts and
+  ;; ends.  With an escape of its own (ESC, or CSI: U+009B is ESC [ in one
+  ;; character) TEXT could end the paste, and go on as if typed.
+  (let ((text (replace-regexp-in-string "[\e\u009b]" "" (substring-no-properties text)))
+        (note "press RET there to send it"))
+    (kill-new text)
+    (pcase (fate-agents--place session)
+      ((and `(emacs ,process) (guard (process-live-p process)))
+       (process-send-string process (concat "\e[200~" text "\e[201~"))
+       ;; Later, for the caller to be done with its own buffer and window.
+       (run-at-time 0 nil #'fate-agents--open session)
+       note)
+      ((and `(wezterm ,tty)
+            (let pane (fate-agents--pane tty (fate-agents--panes)))
+            (guard pane))
+       ;; shortcut: as an argument, which Linux has end at 128 KB.
+       (unless (fate-agents--wezterm "send-text" "--pane-id"
+                                     (number-to-string (alist-get 'pane_id pane))
+                                     "--" text)
+         (user-error "WezTerm did not take it; it is on the kill ring"))
+       (fate-agents--open session)
+       note)
+      (`(desktop ,id)
+       (fate-agents--open session)
+       (if (not IS-MAC)
+           ;; Wayland lets no program press keys in another.
+           "paste it there to send it"
+         (fate-agents--mac-paste id)
+         note))
+      (_ (user-error "No window found for %s; it is on the kill ring"
+                     (fate-agents--name session))))))
 
 
 ;;; The mode line

@@ -16,6 +16,8 @@
 (when frv-test--usable
   (let ((load-prefer-newer t)) (require 'fate-review)))
 
+(defvar IS-MAC)                         ; in fate-const
+
 (defconst frv-test--patch "\
 diff --git a/f.txt b/f.txt
 index 1111111..2222222 100644
@@ -1821,6 +1823,8 @@ fontified once."
                                       prompt)))
             (should-not (plist-get fate-review--store :drafts))
             (should-not (string-match-p "count to four" (buffer-string)))
+            ;; Point stays on the line it was about.
+            (should (equal (get-text-property (pos-bol) 'fate-review-row) '(nil . 3)))
             ;; g takes the working tree as it is now.
             (write-region "one\nTWO\nthree\nfour\n" nil "a.txt")
             (fate/review-refresh)
@@ -1830,6 +1834,13 @@ fontified once."
             (set-window-buffer (selected-window) review)
             (fate/review--catch-up (selected-window))
             (should (string-match-p "five" (buffer-string)))
+            ;; A line that is gone leaves point on the next one, not at the top.
+            (frv-test--goto "three" t)
+            (let ((where (fate/review--where)))
+              (setf (nth 2 where) '(nil . 2.5))
+              (goto-char (point-min))
+              (fate/review--goto where)
+              (should (equal (get-text-property (pos-bol) 'fate-review-row) '(nil . 3))))
             (let ((tick (buffer-modified-tick)))
               (fate/review--catch-up (selected-window))
               (should (= tick (buffer-modified-tick))))))
@@ -1849,3 +1860,25 @@ fontified once."
     (should (string-prefix-p "     1 abc" removed))
     (should-not (text-property-any 0 (length removed) 'fate-review-right t
                                    removed))))
+
+(ert-deftest frv-test-claude-desktop ()
+  "The app gets the prompt and the folder, and a file for what it would cut."
+  (skip-unless frv-test--usable)
+  (let ((default-directory "/src/a b/") (IS-MAC t) kill-ring url)
+    (cl-letf (((symbol-function 'call-process)
+               (lambda (program &rest args)
+                 (should (equal program "open"))
+                 (setq url (car (last args)))))
+              ((symbol-function 'kill-new) (lambda (text) (push text kill-ring))))
+      (fate/review-agent-claude-desktop "é & b=1\n#2")
+      (should (equal url "claude://code/new?folder=%2Fsrc%2Fa%20b&q=%C3%A9%20%26%20b%3D1%0A%232"))
+      (let ((long (make-string 14001 ?é)))
+        (fate/review-agent-claude-desktop long)
+        (should (equal (car kill-ring) long))
+        (let ((prompt (url-unhex-string (cadr (split-string url "&q=")))))
+          (should (string-match "\\`Read \\(.+\\.md\\) and do" prompt))
+          (let ((file (match-string 1 prompt)))
+            (unwind-protect
+                (should (equal (with-temp-buffer (insert-file-contents file) (buffer-string))
+                               long))
+              (delete-file file))))))))
