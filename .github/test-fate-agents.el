@@ -7,6 +7,9 @@
 (require 'ert)
 (add-to-list 'load-path (expand-file-name "../user-lisp" (file-name-directory
                                                          (or load-file-name buffer-file-name))))
+(load (expand-file-name "../core/fate-const" (file-name-directory
+                                              (or load-file-name buffer-file-name)))
+      nil t)
 (require 'fate-agents)
 
 (defun fa-test--raw (status &optional need pid)
@@ -163,7 +166,7 @@ Return how each was told of.  LOOKING and FOCUSED are as for
 (ert-deftest fa-test-popups ()
   "Sessions share a notification, that follows them and does what it says."
   (fa-test--with
-   (let (shown closed opened)
+   (let (IS-MAC shown closed opened)
      (cl-letf (((symbol-function 'notifications-notify)
                 (lambda (&rest params) (push params shown) 7))
                ((symbol-function 'notifications-close-notification)
@@ -204,7 +207,8 @@ Return how each was told of.  LOOKING and FOCUSED are as for
 (ert-deftest fa-test-popup-dismissed ()
   "A notification that was dismissed is the last one of a question."
   (fa-test--with
-   (cl-letf (((symbol-function 'notifications-notify) (lambda (&rest _) 7)))
+   (cl-letf ((IS-MAC nil)
+             ((symbol-function 'notifications-notify) (lambda (&rest _) 7)))
      (fa-test--run '((0 "waiting" "x") (2 "waiting" "x")))
      (let ((session (car fate-agents--sessions)))
        (setf (fate-agents--popped session) t)
@@ -227,16 +231,16 @@ Return how each was told of.  LOOKING and FOCUSED are as for
 
 (ert-deftest fa-test-front-tty ()
   "The caption of a WezTerm window says which terminal it shows."
-  (should (equal (fate-agents--front-tty "[2/2] claude" fa-test--panes) "devpts2"))
-  (should (equal (fate-agents--front-tty "[1/2] zsh" fa-test--panes) "devpts1"))
-  (should (equal (fate-agents--front-tty "vim" fa-test--panes) "devpts4"))
+  (should (equal (fate-agents--front-tty "[2/2] claude" fa-test--panes) "pts2"))
+  (should (equal (fate-agents--front-tty "[1/2] zsh" fa-test--panes) "pts1"))
+  (should (equal (fate-agents--front-tty "vim" fa-test--panes) "pts4"))
   (should-not (fate-agents--front-tty "[1/3] zsh" fa-test--panes))
   (should-not (fate-agents--front-tty "[1/2] something" fa-test--panes)))
 
 (ert-deftest fa-test-in-front ()
   "A session is in front if its window is, on that session."
   (let ((desktop (make-fate-agents-session :name "Fix it" :place '(desktop "local_1")))
-        (terminal (make-fate-agents-session :name "Tests" :place '(wezterm "devpts2"))))
+        (terminal (make-fate-agents-session :name "Tests" :place '(wezterm "pts2"))))
     (cl-letf (((symbol-function 'fate-agents--panes) (lambda () fa-test--panes)))
       (let ((in-front (fate-agents--in-front '("com.anthropic.Claude" . "Fix it — Claude") nil)))
         (should (funcall in-front desktop))
@@ -431,5 +435,60 @@ Return how each was told of.  LOOKING and FOCUSED are as for
          (fate/agents)
          (should-error (fate/agents-folder) :type 'user-error)
          (should (equal shown `((magit ,directory) (dired ,directory)))))))))
+
+;;; macOS
+
+(ert-deftest fa-test-tty ()
+  "A terminal is the same in the words of WezTerm and of `process-attributes'."
+  (should (equal (fate-agents--tty "/dev/pts/9") (fate-agents--tty "/dev/pts9")))
+  (should (equal (fate-agents--tty "/dev/ttys001") (fate-agents--tty "ttys001"))))
+
+(ert-deftest fa-test-mac-front ()
+  "What is in front on macOS is the session shown last, or the focused pane."
+  (let* ((home (make-temp-file "fate-agents" t))
+         (process-environment (cons (concat "HOME=" home) process-environment))
+         (directory (expand-file-name
+                     "Library/Application Support/Claude/claude-code-sessions/a/b" home))
+         (desktop (make-fate-agents-session :place '(desktop "local_2")))
+         (terminal (make-fate-agents-session :place '(wezterm "pts2")))
+         (bundle "com.anthropic.claudefordesktop"))
+    (unwind-protect
+        (cl-letf (((symbol-function 'shell-command-to-string)
+                   (lambda (_) (format "    bundleID=\"%s\"\n" bundle)))
+                  ((symbol-function 'fate-agents--panes)
+                   (lambda (&optional what)
+                     (if what '(((focused_pane_id . 1) (idle_time (secs . 9)))
+                                ((focused_pane_id . 6) (idle_time (secs . 2))))
+                       fa-test--panes))))
+          (make-directory directory t)
+          (pcase-dolist (`(,name . ,text)
+                         '(("local_1" . "{\"lastFocusedAt\":5}")
+                           ("local_2" . "{\"title\":\"\\\"lastFocusedAt\\\":1\",\"lastFocusedAt\":70}")
+                           ("local_3" . "{}")))
+            (write-region text nil (expand-file-name (concat name ".json") directory)
+                          nil 'quiet))
+          (let ((in-front (fate-agents--in-front (fate-agents--mac-front) nil)))
+            (should (funcall in-front desktop))
+            (should-not (funcall in-front terminal)))
+          (setq bundle "com.github.wez.wezterm")
+          (let ((in-front (fate-agents--in-front (fate-agents--mac-front) nil)))
+            (should (funcall in-front terminal))
+            (should-not (funcall in-front desktop))))
+      (delete-directory home t))))
+
+(ert-deftest fa-test-mac-popup ()
+  "On macOS each notification has what is new, once, and quotes it."
+  (fa-test--with
+   (let ((IS-MAC t) scripts)
+     (cl-letf (((symbol-function 'ns-do-applescript) (lambda (s) (push s scripts))))
+       (fa-test--run '((0 "waiting" "x") (2 "waiting" "x")))
+       (let ((session (car fate-agents--sessions)))
+         (setf (fate-agents--name session) "a \"b\" \\ & c"
+               (fate-agents--popped session) t)
+         (fate-agents--popup 'waiting t)
+         (fate-agents--popup 'waiting nil)
+         (should (equal scripts '("display notification \"emacs\" with title \"● a \\\"b\\\" \\\\ & c asks you\" sound name \"Glass\"")))
+         (should-not (fate-agents--popped session))
+         (should (fate-agents--needs-p session)))))))
 
 ;;; test-fate-agents.el ends here

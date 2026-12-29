@@ -206,10 +206,9 @@ beginning-of-defun and end-of-defun."
   (claude-code-ide-terminal-backend 'ghostel))
 
 ;; Tell when a Claude session needs an answer or is done.
-;; shortcut: Linux only, until its notifications and windows work on macOS.
 (use-package fate-agents
   :ensure nil
-  :if (and IS-LINUX (executable-find "claude"))
+  :if (and (or IS-LINUX IS-MAC) (executable-find "claude"))
   :hook (after-init . fate-agents-mode)
   :init
   (with-eval-after-load 'doom-modeline

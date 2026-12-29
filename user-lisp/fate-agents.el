@@ -34,6 +34,10 @@
 ;; Wayland lets no program raise a window or see which one is in front, but
 ;; for the compositor: this runs small scripts in KWin.  On other desktops
 ;; nothing is raised, and only Emacs itself is known to be in front.
+;;
+;; On macOS a notification comes from Emacs itself, once macOS was told to
+;; allow that.  To click it goes to Emacs and not to the session, and it can
+;; not be changed or taken back.  Every Emacs with a window notifies.
 
 ;;; Code:
 
@@ -47,6 +51,8 @@
 (require 'tabulated-list)
 (require 'xml)
 (require 'nerd-icons nil t)
+
+(defvar IS-MAC)                         ; in fate-const
 
 (declare-function magit-status "magit-status")
 
@@ -338,8 +344,9 @@ That is the recap it ended its turn with, or else how its last text begins."
 
 (defun fate-agents--tty (name)
   "Return the terminal NAME in a form to compare.
-`process-attributes' says /dev/pts9 for /dev/pts/9."
-  (and name (string-replace "/" "" name)))
+`process-attributes' says /dev/pts9 for /dev/pts/9, and on macOS ttys001
+for /dev/ttys001."
+  (and name (string-replace "/" "" (string-remove-prefix "/dev/" name))))
 
 (defun fate-agents--discover (session)
   "Find out where SESSION is, and since when it is as it is.  Return it."
@@ -389,13 +396,15 @@ That is the recap it ended its turn with, or else how its last text begins."
       (let ((process-environment (append '("WEZTERM_UNIX_SOCKET" "WEZTERM_PANE")
                                          process-environment))
             (default-directory temporary-file-directory))
-        (and (eql 0 (apply #'call-process "timeout" nil '(t nil) nil
-                           "2" "wezterm" "cli" "--no-auto-start" args))
-             (buffer-string))))))
+        ;; macOS comes without timeout.
+        (let ((command `(,@(and (executable-find "timeout") '("timeout" "2"))
+                         "wezterm" "cli" "--no-auto-start" ,@args)))
+          (and (eql 0 (apply #'call-process (car command) nil '(t nil) nil (cdr command)))
+               (buffer-string)))))))
 
-(defun fate-agents--panes ()
-  "Return the panes of WezTerm, as alists."
-  (when-let* ((out (fate-agents--wezterm "list" "--format" "json")))
+(defun fate-agents--panes (&optional what)
+  "Return the panes of WezTerm, as alists, or what it lists for WHAT."
+  (when-let* ((out (fate-agents--wezterm (or what "list") "--format" "json")))
     (ignore-errors
       (json-parse-string out :object-type 'alist :array-type 'list
                          :null-object nil :false-object nil))))
@@ -422,6 +431,64 @@ A window with several tabs says \"[2/3] title\"."
                      ((string-search (alist-get 'title pane) caption)))
            (fate-agents--tty (alist-get 'tty_name pane)))))
      (seq-group-by (lambda (p) (alist-get 'window_id p)) panes))))
+
+
+;;; macOS
+
+(defun fate-agents--mac-session ()
+  "Return the id of the session the desktop app has shown last."
+  ;; shortcut: that is also taken to be in front when the app shows something
+  ;; else than a session, as its title is not to be had without a permission.
+  (let ((latest 0) id)
+    (dolist (file (file-expand-wildcards
+                   (expand-file-name "~/Library/Application Support/Claude/\
+claude-code-sessions/*/*/local_*.json"))
+                  id)
+      (with-temp-buffer
+        ;; Not parsed, as there can be many, and they are long.
+        (ignore-errors (insert-file-contents-literally file))
+        (when (re-search-forward "\"lastFocusedAt\": ?\\([0-9]+\\)" nil t)
+          (let ((focused (string-to-number (match-string 1))))
+            (when (> focused latest)
+              (setq latest focused
+                    id (file-name-base file)))))))))
+
+(defun fate-agents--mac-tty ()
+  "Return the terminal that has the keyboard in WezTerm."
+  (let ((client (car (sort (fate-agents--panes "list-clients")
+                           (lambda (a b)
+                             (< (alist-get 'secs (alist-get 'idle_time a))
+                                (alist-get 'secs (alist-get 'idle_time b))))))))
+    (fate-agents--tty
+     (alist-get 'tty_name
+                (seq-find (lambda (pane) (eql (alist-get 'pane_id pane)
+                                              (alist-get 'focused_pane_id client)))
+                          (fate-agents--panes))))))
+
+(defun fate-agents--mac-front ()
+  "Return (BUNDLE . WHAT) of the application in front, or nil.
+WHAT is the id of the session in the desktop app, or the terminal in WezTerm."
+  (let ((out (let ((default-directory temporary-file-directory))
+               (shell-command-to-string
+                "lsappinfo info -only bundleid \"$(lsappinfo front)\" 2>/dev/null"))))
+    (when (string-match "bundleID=\"\\([^\"]+\\)\"" out)
+      (let ((bundle (match-string 1 out)))
+        (cons bundle (pcase bundle
+                       ("com.anthropic.claudefordesktop" (fate-agents--mac-session))
+                       ("com.github.wez.wezterm" (fate-agents--mac-tty))))))))
+
+(declare-function ns-do-applescript "nsfns.m" (script))
+
+(defun fate-agents--mac-notify (title body sound)
+  "Show a notification with TITLE and BODY, and play SOUND if non-nil.
+Return non-nil unless it fails, as it does in a terminal."
+  (ignore-errors
+    ;; AppleScript escapes in strings what Lisp does.
+    (ns-do-applescript
+     (format "display notification %S with title %S%s"
+             (substring-no-properties body) (substring-no-properties title)
+             (if sound " sound name \"Glass\"" "")))
+    t))
 
 
 ;;; KWin
@@ -478,6 +545,7 @@ if (w) { w.minimized = false; workspace.activeWindow = w; }"
   "Call CALLBACK with (CLASS . CAPTION) of the window in front, or with nil.
 Do nothing if KWin is still being asked."
   (cond
+   (IS-MAC (funcall callback (fate-agents--mac-front)))
    ((not (fate-agents--kwin-p)) (funcall callback nil))
    ((not fate-agents--front-callback)
     (unless fate-agents--front-object
@@ -508,10 +576,11 @@ callDBus(%s, %s, %s, 'Front', w ? String(w.resourceClass) : '', w ? String(w.cap
   "Return non-nil if no other Emacs is to notify.
 The next in line takes over when the first one exits."
   (condition-case nil
-      (progn
-        (dbus-register-service :session fate-agents--dbus-interface)
-        (equal (dbus-get-name-owner :session fate-agents--dbus-interface)
-               (dbus-get-unique-name :session)))
+      (or (not (featurep 'dbusbind))
+          (progn
+            (dbus-register-service :session fate-agents--dbus-interface)
+            (equal (dbus-get-name-owner :session fate-agents--dbus-interface)
+                   (dbus-get-unique-name :session))))
     ;; Without D-Bus there are no others to know of.
     (dbus-error t)))
 
@@ -521,19 +590,22 @@ The next in line takes over when the first one exits."
 
 (defun fate-agents--in-front (front focused)
   "Return a function that says if a session is what the user looks at.
-FRONT is the window in front, as (CLASS . CAPTION), FOCUSED is non-nil if
-that is Emacs."
+FRONT is the window in front, as (CLASS . CAPTION) or as of
+`fate-agents--mac-front', FOCUSED is non-nil if that is Emacs."
   (let* ((class (or (car front) ""))
          (caption (or (cdr front) ""))
-         (tty (and (string-match-p "wezterm" class)
-                   (fate-agents--front-tty caption (fate-agents--panes)))))
+         (tty (cond ((equal class "com.github.wez.wezterm") caption)
+                    ((string-match-p "wezterm" class)
+                     (fate-agents--front-tty caption (fate-agents--panes))))))
     (lambda (session)
       (pcase (fate-agents--place session)
-        (`(desktop ,_)
-         ;; shortcut: goes by the name, as nothing else of the session shows
-         ;; from outside, until Claude has its id in the title.
-         (and (equal class "com.anthropic.Claude")
-              (string-prefix-p (concat (fate-agents--name session) " — ") caption)))
+        (`(desktop ,id)
+         (pcase class
+           ("com.anthropic.claudefordesktop" (equal id caption))
+           ;; shortcut: goes by the name, as nothing else of the session shows
+           ;; from outside, until Claude has its id in the title.
+           ("com.anthropic.Claude"
+            (string-prefix-p (concat (fate-agents--name session) " — ") caption))))
         (`(emacs ,process)
          (and focused (eq (window-buffer (selected-window)) (process-buffer process))))
         (`(wezterm ,its) (equal its tty))))))
@@ -572,19 +644,16 @@ that is Emacs."
     (if (cdr sessions)
         (cons (format "%s %d sessions %s" mark (length sessions)
                       (if (eq kind 'done) "are done" "need you"))
-              (mapconcat (lambda (s) (xml-escape-string (fate-agents--sentence s) t))
-                         sessions "\n"))
+              (mapconcat #'fate-agents--sentence sessions "\n"))
       (cons (format "%s %s" mark (fate-agents--sentence session))
-            (xml-escape-string
-             (string-join
-              (delq nil (list (fate-agents--project session)
-                              (and (fate-agents--place session)
-                                   (concat "in " (fate-agents--where session)))
-                              (and (eq kind 'done)
-                                   (format "worked for %s" (fate-agents--duration
-                                                            (fate-agents--worked session))))))
-              ", ")
-             t)))))
+            (string-join
+             (delq nil (list (fate-agents--project session)
+                             (and (fate-agents--place session)
+                                  (concat "in " (fate-agents--where session)))
+                             (and (eq kind 'done)
+                                  (format "worked for %s" (fate-agents--duration
+                                                           (fate-agents--worked session))))))
+             ", ")))))
 
 (defun fate-agents--popup-action (kind key)
   "Do what KEY of the notification of KIND stands for."
@@ -618,6 +687,14 @@ NEW is non-nil if there is something to tell that it did not have."
                     fate-agents--sessions))
          (popup (alist-get kind fate-agents--popups)))
     (cond
+     (IS-MAC
+      ;; It can not be changed later, so each one has only what is new.
+      (when (and sessions new)
+        (pcase-let ((`(,title . ,body) (fate-agents--popup-text kind sessions)))
+          (unless (fate-agents--mac-notify title body
+                                           (and (eq kind 'waiting) fate-agents-sound))
+            (fate-agents--echo sessions))))
+      (dolist (session sessions) (setf (fate-agents--popped session) nil)))
      ((and (null sessions) popup)
       (setf (alist-get kind fate-agents--popups nil t) nil)
       (ignore-errors (notifications-close-notification (car popup))))
@@ -630,7 +707,7 @@ NEW is non-nil if there is something to tell that it did not have."
                            "Open"))
                    (id (apply
                         #'notifications-notify
-                        :title title :body body :app-name "Emacs" :app-icon 'emacs
+                        :title title :body (xml-escape-string body t) :app-name "Emacs" :app-icon 'emacs
                         :replaces-id (car popup)
                         :actions `("default" ,open "open" ,open
                                    ,@(when (eq kind 'waiting) '("later" "Later")))
@@ -652,7 +729,7 @@ NEW is non-nil if there is something to tell that it did not have."
     (let* ((now (float-time))
            ;; Another Emacs tells of it itself.
            (focused (or (fate-agents--focused-p)
-                        (string-prefix-p "emacs" (or (car front) ""))))
+                        (string-match-p "\\`\\(org\\.gnu\\.\\)?[Ee]macs" (or (car front) ""))))
            (first (fate-agents--first-p))
            (looking (fate-agents--in-front front (fate-agents--focused-p)))
            echo waiting done)
@@ -729,11 +806,12 @@ NEW is non-nil if there is something to tell that it did not have."
   "Go to SESSION, wherever it is."
   (pcase (fate-agents--place session)
     (`(desktop ,id)
-     (call-process "xdg-open" nil 0 nil (concat "claude://code/continue?session=" id))
+     (call-process (if IS-MAC "open" "xdg-open") nil 0 nil (concat "claude://code/continue?session=" id))
      (fate-agents--raise "w.resourceClass == 'com.anthropic.Claude'"))
     ((and `(emacs ,process) (guard (buffer-live-p (process-buffer process))))
      (pop-to-buffer (process-buffer process))
      (unless (fate-agents--focused-p)
+       (when IS-MAC (select-frame-set-input-focus (selected-frame)))
        (fate-agents--raise (format "w.pid == %d" (emacs-pid))
                            (frame-parameter nil 'name))))
     ((and `(wezterm ,tty)
@@ -741,6 +819,8 @@ NEW is non-nil if there is something to tell that it did not have."
           (guard pane))
      (fate-agents--wezterm "activate-pane" "--pane-id"
                            (number-to-string (alist-get 'pane_id pane)))
+     (when IS-MAC
+       (call-process "open" nil 0 nil "-b" "com.github.wez.wezterm"))
      (fate-agents--raise "/wezterm/i.test(w.resourceClass)" (alist-get 'title pane)))
     (_
      (kill-new (format "cd %s && claude --resume %s"

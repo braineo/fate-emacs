@@ -120,13 +120,13 @@ its popup past the first lines."
 ;; enchant uses AppleSpell first by ~/.config/enchant/enchant.ordering.
 (use-package fate-prose-lm
   :ensure nil
-  :unless (eq system-type 'darwin)
+  :unless IS-MAC
   :after flycheck
   :demand t)
 
 (use-package fate-prose-ns
   :ensure nil
-  :if (eq system-type 'darwin)
+  :if IS-MAC
   :after flycheck
   :demand t
   :commands fate-prose-ns-download)
