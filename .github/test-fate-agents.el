@@ -496,11 +496,20 @@ Return how each was told of.  LOOKING and FOCUSED are as for
 (ert-deftest fa-test-choose ()
   "The sessions of the checkout come first, and a new one if it has none."
   (fa-test--with
-   (let ((here (make-temp-file "fate-agents" t)) default choices)
+   (let ((here (make-temp-file "fate-agents" t)) default choices notes groups)
      (unwind-protect
          (cl-letf (((symbol-function 'completing-read)
                     (lambda (_ table &rest args)
                       (setq default (nth 4 args) choices (all-completions "" table))
+                      (let ((metadata (completion-metadata "" table nil)))
+                        (setq notes (mapcar (completion-metadata-get
+                                             metadata 'annotation-function)
+                                            choices)
+                              groups (mapcar (lambda (choice)
+                                               (funcall (completion-metadata-get
+                                                         metadata 'group-function)
+                                                        choice nil))
+                                             choices)))
                       default)))
            (should-not (fate-agents-choose here "New"))
            (should-not choices)
@@ -514,8 +523,17 @@ Return how each was told of.  LOOKING and FOCUSED are as for
                   `((cwd . ,(expand-file-name "sub" here)) ,@(fa-test--raw "idle" nil 2)))
             2)
            (should (equal (car (fate-agents--key (fate-agents-choose here "New"))) 2))
-           (should (string-prefix-p "Session 2  (sub, idle" (car choices)))
-           (should (equal (length choices) 3)))
+           (should (equal choices '("Session 2" "Session 1" "New")))
+           (should (equal groups '("This checkout" "Other projects" "New")))
+           ;; In columns
+           (should (equal (mapcar (lambda (note) (and note (substring-no-properties note)))
+                                  notes)
+                          '("  sub    idle     Unknown" "  emacs  working  Unknown" nil)))
+           ;; Two with the same name are told apart.
+           (dolist (session fate-agents--sessions)
+             (setf (fate-agents--name session) "Same"))
+           (should (equal (car (fate-agents--key (fate-agents-choose here "New"))) 2))
+           (should (equal choices '("Same <2>" "Same <1>" "New"))))
        (delete-directory here t)))))
 
 (ert-deftest fa-test-send ()
