@@ -421,7 +421,7 @@ Return how each was told of.  LOOKING and FOCUSED are as for
   (fa-test--with
    (let ((fate-agents--checked t) (fate-agents-mode t)
          (directory (file-name-as-directory (make-temp-file "fate-agents" t))) shown)
-     (cl-letf (((symbol-function 'magit-status) (lambda (dir) (push (list 'magit dir) shown)))
+     (cl-letf (((symbol-function 'magit-status-setup-buffer) (lambda (dir) (push (list 'magit dir) shown)))
                ((symbol-function 'dired) (lambda (dir) (push (list 'dired dir) shown))))
        (save-window-excursion
          (fate/agents)

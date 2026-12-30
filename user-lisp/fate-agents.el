@@ -54,7 +54,7 @@
 
 (defvar IS-MAC)                         ; in fate-const
 
-(declare-function magit-status "magit-status")
+(declare-function magit-status-setup-buffer "magit-status")
 
 (declare-function nerd-icons-mdicon "nerd-icons" (icon-name &rest args))
 
@@ -1179,7 +1179,7 @@ In Magit if it is in a repository, and else in Dired."
       (user-error "There is no directory %s" directory))
     (quit-window)
     (if (locate-dominating-file directory ".git")
-        (magit-status directory)
+        (magit-status-setup-buffer directory)
       (dired directory))))
 
 (defun fate/agents-stop ()
