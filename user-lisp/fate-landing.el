@@ -5,10 +5,12 @@
 ;;; Commentary:
 
 ;; `fate-landing' shows the logo above the latest projects and files, a key
-;; next to each.  In the page:
+;; next to each, and the Claude sessions if `fate-agents-mode' is on.  In the
+;; page:
 ;;
 ;; - 1 to 9 and 0 open the item with that key, RET or a click the one at point.
 ;; - n and p, j and k, TAB or the arrows move between items.
+;; - a lists all sessions.
 ;; - DEL forgets the item at point, g draws the page anew
 ;;   with another hint, u updates Emacs.
 
@@ -24,10 +26,14 @@
 
 (defvar fate/emacs-hints)
 (defvar package-activated-list)
+(defvar fate-agents-update-hook)
+(declare-function fate-agents-items "fate-agents")
+(declare-function fate/agents "fate-agents")
 (declare-function fate-logo "fate-logo")
 (declare-function fate/update-configuration "core-packages")
 (declare-function nerd-icons-icon-for-file "nerd-icons")
 (declare-function nerd-icons-codicon "nerd-icons")
+(declare-function nerd-icons-mdicon "nerd-icons")
 (declare-function projectile-load-known-projects "projectile")
 (declare-function projectile-remove-known-project "projectile")
 (declare-function projectile-switch-project-by-name "projectile")
@@ -44,10 +50,11 @@
   :group 'convenience)
 
 (defconst fate-landing--width 76 "Columns the page takes, in a window with room.")
-(defconst fate-landing--count 5 "Number of projects, and of files.")
+(defconst fate-landing--count 5 "Number of projects, of files, and of agents.")
 
 (defvar-local fate-landing--logo nil "The logo, kept as it may be moving.")
 (defvar-local fate-landing--hint nil "The hint at the bottom.")
+(defvar-local fate-landing--agents nil "The agents shown.")
 
 (define-button-type 'fate-landing-item
   'face nil 'follow-link t 'help-echo nil
@@ -67,6 +74,11 @@
   "Return the known projects."
   (when (require 'projectile nil t)
     (projectile-load-known-projects)))
+
+(defun fate-landing--agents ()
+  "Return the first of the agents, as `fate-agents-items' does."
+  (when (bound-and-true-p fate-agents-mode)
+    (seq-take (fate-agents-items) fate-landing--count)))
 
 (defun fate-landing--shorten (text width)
   "Return TEXT in at most WIDTH columns, cut in the middle."
@@ -117,43 +129,71 @@
               (propertize (substring keys 4) 'face 'Info-quoted))
     (mapconcat #'fate-landing--cap (split-string keys " ") " ")))
 
+(defun fate-landing--insert-heading (heading width &optional key)
+  "Insert HEADING, with KEY at its end, the page being WIDTH wide."
+  (let* ((right (/ width 2)) (left (- right)))
+    (insert (propertize " " 'line-prefix (fate-landing--at left))
+            (propertize heading 'face 'fate-landing-heading)
+            (if key
+                (concat (fate-landing--at (- right 4))
+                        (propertize (format " %s " key) 'face 'fate-landing-key))
+              "")
+            "\n")))
+
+(defun fate-landing--insert-item (icon name where label width &rest properties)
+  "Insert a line with ICON, NAME, WHERE and LABEL, the page being WIDTH wide.
+It is a button with PROPERTIES."
+  (let* ((right (/ width 2)) (left (- right)) (start (point)))
+    (insert " " icon
+            (fate-landing--at (+ left 5)) name
+            (fate-landing--at (- right 5 (string-width where))) where
+            (fate-landing--at (- right 4))
+            (propertize label 'face 'fate-landing-key)
+            (fate-landing--at right))
+    (apply #'make-text-button start (point) 'type 'fate-landing-item properties)
+    (put-text-property start (point) 'line-prefix (fate-landing--at left))
+    (insert "\n")))
+
 (defun fate-landing--insert-section (heading icon-fn files first-key width open forget)
   "Insert HEADING and an item for each of FILES, the page being WIDTH wide.
 ICON-FN returns the icon of a file.  The keys count up from FIRST-KEY.
 OPEN and FORGET are called with the file."
-  (let* ((right (/ width 2)) (left (- right)))
-    (insert (propertize " " 'line-prefix (fate-landing--at left))
-            (propertize heading 'face 'fate-landing-heading) "\n")
-    (unless files
-      (insert (propertize " " 'line-prefix (fate-landing--at left))
-              (propertize "None yet" 'face 'shadow) "\n"))
-    (cl-loop
-     for file in files
-     for key from first-key
-     do (let* ((file file) ; `cl-loop' reuses the variable, and the buttons keep it
-               (path (directory-file-name (abbreviate-file-name file)))
-               (name (fate-landing--shorten (file-name-nondirectory path) (- width 14)))
-               (room (- width 14 (string-width name)))
-               (where (if (< room 8) ""
-                        (fate-landing--shorten
-                         (directory-file-name (or (file-name-directory path) "")) room)))
-               (start (point)))
-          (insert " "
-                  (if (and (display-graphic-p) (require 'nerd-icons nil t))
-                      (funcall icon-fn file)
-                    "")
-                  (fate-landing--at (+ left 5)) name
-                  (fate-landing--at (- right 5 (string-width where)))
-                  (propertize where 'face 'shadow)
-                  (fate-landing--at (- right 4))
-                  (propertize (format " %d " (% key 10)) 'face 'fate-landing-key)
-                  (fate-landing--at right))
-          (make-text-button start (point) 'type 'fate-landing-item
-                            'key (% key 10)
-                            'open (lambda () (funcall open file))
-                            'forget (lambda () (funcall forget file)))
-          (put-text-property start (point) 'line-prefix (fate-landing--at left))
-          (insert "\n")))
+  (fate-landing--insert-heading heading width)
+  (unless files
+    (insert (propertize " " 'line-prefix (fate-landing--at (- (/ width 2))))
+            (propertize "None yet" 'face 'shadow) "\n"))
+  (cl-loop
+   for file in files
+   for key from first-key
+   do (let* ((file file) ; `cl-loop' reuses the variable, and the buttons keep it
+             (path (directory-file-name (abbreviate-file-name file)))
+             (name (fate-landing--shorten (file-name-nondirectory path) (- width 14)))
+             (room (- width 14 (string-width name)))
+             (where (if (< room 8) ""
+                      (fate-landing--shorten
+                       (directory-file-name (or (file-name-directory path) "")) room))))
+        (fate-landing--insert-item
+         (if (and (display-graphic-p) (require 'nerd-icons nil t))
+             (funcall icon-fn file)
+           "")
+         name (propertize where 'face 'shadow) (format " %d " (% key 10)) width
+         'key (% key 10)
+         'open (lambda () (funcall open file))
+         'forget (lambda () (funcall forget file)))))
+  (insert "\n"))
+
+(defun fate-landing--insert-agents (width)
+  "Insert the agents, if there are any, the page being WIDTH wide."
+  (when fate-landing--agents
+    (fate-landing--insert-heading "Agents" width "a")
+    (pcase-dolist (`(,key ,name ,project ,state ,open) fate-landing--agents)
+      (let ((where (concat (propertize project 'face 'shadow) "  " state)))
+        (fate-landing--insert-item
+         (if (and (display-graphic-p) (require 'nerd-icons nil t))
+             (nerd-icons-mdicon "nf-md-robot" :face 'shadow)
+           "")
+         (fate-landing--shorten name (max 8 (- width 14 (string-width where))))
+         where "" width 'key key 'open open)))
     (insert "\n")))
 
 (defun fate-landing--insert-footer ()
@@ -183,7 +223,9 @@ OPEN and FORGET are called with the file."
   (when-let* ((window (get-buffer-window nil t)))
     (let ((inhibit-read-only t)
           (width (min fate-landing--width (- (window-width window) 4)))
-          (key (fate-landing--key)))
+          (key (fate-landing--key))
+          agents-start agents-height)
+      (setq fate-landing--agents (fate-landing--agents))
       (erase-buffer)
       (when (and (display-graphic-p) (image-type-available-p 'svg))
         (unless fate-landing--logo
@@ -203,12 +245,20 @@ OPEN and FORGET are called with the file."
        (fate-landing--existing recentf-list)
        (1+ fate-landing--count) width #'find-file
        (lambda (file) (setq recentf-list (delete file recentf-list))))
+      (setq agents-start (point))
+      (fate-landing--insert-agents width)
+      (setq agents-height
+            (if (= agents-start (point)) 0
+              (cdr (window-text-pixel-size window agents-start (point)))))
       (fate-landing--insert-footer)
-      ;; A third of the room that is left goes above
+      ;; A third of the room that is left goes above.  The agents do not count,
+      ;; for what is above them to stay in place as they come and go.
       (let ((room (- (window-body-height window t)
                      (cdr (window-text-pixel-size window (point-min) (point-max))))))
         (goto-char (point-min))
-        (insert (make-string (max 1 (/ room 3 (window-default-line-height window))) ?\n)))
+        (insert (make-string (max 1 (/ (min room (/ (+ room agents-height) 3))
+                                       (window-default-line-height window)))
+                             ?\n)))
       (fate-landing--goto (or key 1))
       (set-window-start window (point-min))
       (set-window-point window (point)))))
@@ -273,6 +323,7 @@ OPEN and FORGET are called with the file."
   "<up>" #'fate-landing-previous
   "C-p" #'fate-landing-previous
   "<backtab>" #'fate-landing-previous
+  "a" #'fate/agents
   "u" #'fate-landing-update
   "DEL" #'fate-landing-forget
   "<delete>" #'fate-landing-forget)
@@ -301,6 +352,15 @@ OPEN and FORGET are called with the file."
   (when-let* ((window (get-buffer-window "*fate*" t)))
     (with-selected-window window (fate-landing--draw))))
 
+(defun fate-landing--follow-agents ()
+  "Draw the page anew if the agents are not those shown."
+  (when-let* ((window (get-buffer-window "*fate*" t)))
+    (with-selected-window window
+      ;; Without the functions, which are new ones each time
+      (unless (equal (mapcar #'butlast (fate-landing--agents))
+                     (mapcar #'butlast fate-landing--agents))
+        (fate-landing--draw)))))
+
 (define-derived-mode fate-landing-mode special-mode "Landing"
   "The page Emacs starts on."
   (setq-local cursor-type nil
@@ -310,6 +370,7 @@ OPEN and FORGET are called with the file."
               revert-buffer-function #'fate-landing--revert)
   (fate-landing--pick-hint)
   (add-hook 'enable-theme-functions #'fate-landing--follow-theme)
+  (add-hook 'fate-agents-update-hook #'fate-landing--follow-agents)
   (add-hook 'window-size-change-functions
             (lambda (window)
               (with-selected-window window (fate-landing--draw)))
@@ -317,7 +378,7 @@ OPEN and FORGET are called with the file."
 
 ;;;###autoload
 (defun fate-landing ()
-  "Show the latest projects and files."
+  "Show the latest projects and files, and the Claude sessions."
   (interactive)
   (switch-to-buffer (get-buffer-create "*fate*"))
   (unless (derived-mode-p 'fate-landing-mode)

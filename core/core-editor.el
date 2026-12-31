@@ -376,7 +376,10 @@ minibuffer, even without explicitly focusing it."
   :hook (ghostel-mode . (lambda()
                           (setq-local global-hl-line-mode nil)))
   :bind
-  (("<f5>" . ghostel)))
+  (("<f5>" . ghostel))
+  :custom
+  (ghostel-keymap-exceptions
+   '("C-c" "C-x" "C-u" "C-h" "M-x" "M-:" "C-\\" "M-m") "and the menu at M-m"))
 
 (defun fate/open-term-here ()
   "Open a terminal in current location."

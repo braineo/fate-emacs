@@ -205,6 +205,20 @@ beginning-of-defun and end-of-defun."
   :custom
   (claude-code-ide-terminal-backend 'ghostel))
 
+;; Tell when a Claude session needs an answer or is done.
+(use-package fate-agents
+  :ensure nil
+  :if (and (or IS-LINUX IS-MAC) (executable-find "claude"))
+  :hook (after-init . fate-agents-mode)
+  :init
+  (with-eval-after-load 'doom-modeline
+    ;; The time is the last segment in nearly every mode line.
+    (define-advice doom-modeline-segment--time (:filter-return (text) agents)
+      "Have the count of the agents at the very end."
+      (if (fboundp 'fate-agents-mode-line)
+          (concat text (fate-agents-mode-line (doom-modeline--active)))
+        text))))
+
 (use-package helpful
   :bind
   ([remap describe-function] . helpful-callable)

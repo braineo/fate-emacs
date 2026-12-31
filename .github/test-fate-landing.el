@@ -90,6 +90,35 @@
      (flt-test--press "g")
      (should fate-landing--hint))))
 
+(ert-deftest flt-test-agents ()
+  "The agents are shown while there are any, and what is above stays in place."
+  (let* ((opened nil)
+         (agent (lambda (state) (list '(1 . 1) "Fix it" "emacs" state
+                                      (lambda () (setq opened state)))))
+         (agents nil))
+    (defvar fate-agents-mode)
+    (cl-letf (((symbol-function 'fate-agents-items) (lambda () agents)))
+      (let ((fate-agents-mode t))
+        (flt-test--with-page
+         (should-not (string-match-p "Agents" (buffer-string)))
+         (let ((line (line-number-at-pos)))
+           (setq agents (list (funcall agent "working")))
+           (run-hooks 'fate-agents-update-hook)
+           (should (= (line-number-at-pos) line))
+           (should (string-match-p "Fix it.*emacs  working" (buffer-string))))
+         (flt-test--press "p")
+         (flt-test--press "p")
+         (should (equal (fate-landing--key) '(1 . 1)))
+         ;; Point stays on it as its state changes
+         (setq agents (list (funcall agent "asks you")))
+         (run-hooks 'fate-agents-update-hook)
+         (should (equal (fate-landing--key) '(1 . 1)))
+         (flt-test--press "RET")
+         (should (equal opened "asks you"))
+         (setq agents nil)
+         (run-hooks 'fate-agents-update-hook)
+         (should-not (string-match-p "Agents" (buffer-string))))))))
+
 (ert-deftest flt-test-shorten ()
   "Long text is cut in the middle to the width."
   (should (equal (fate-landing--shorten "short" 10) "short"))
