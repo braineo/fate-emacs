@@ -24,6 +24,11 @@
 ;; UTF-16 and legacy encodings such as GBK are edited through Emacs' own
 ;; decoding of the file, so what is written back is what Emacs would save.
 ;;
+;; `fate/rg-show-xrefs' shows a list of places it is given, the references
+;; of a symbol for one, in a second panel of the same kind: set
+;; `xref-show-xrefs-function' to it.  A search and a list of references can
+;; be open together; a list has no search options and no replace.
+;;
 ;; `?' in the panel opens a transient with all options, their state and actions.
 ;; Tests: .github/test-fate-rg.el
 
@@ -34,6 +39,7 @@
 (require 'project)
 (require 'transient)
 (require 'diff-mode)
+(require 'xref)
 (require 'misearch)                     ; `multi-file-diff-no-select'
 
 (defvar diff--coding-system-for-buffer)
@@ -511,6 +517,8 @@ A buffer decoded with DOS line endings holds \\r\\n as \\n, so drop the
 (defun fate/rg--update-header ()
   (when-let* ((buf (get-buffer fate-rg-buffer)))
     (with-current-buffer buf
+     (if (derived-mode-p 'fate-rg-refs-mode)
+         (fate/rg--refs-header)
       ;;  foo → bar   Aa  ab  .*   +*.el            12 results in 3 files  ?
       (let* ((toggle (lambda (on s)
                        (propertize (concat " " s " ") 'face (if on 'fate-rg-toggle-on 'fate-rg-toggle-off))))
@@ -545,7 +553,7 @@ A buffer decoded with DOS line endings holds \\r\\n as \\n, so drop the
               (list (string-replace "%" "%%" left) ; header-line treats % as a format char
                     (propertize " " 'display `(space :align-to (- right ,(string-width right))))
                     (propertize (string-replace "%" "%%" right) 'face 'shadow)))
-        (force-mode-line-update)))))
+        (force-mode-line-update))))))
 
 ;;; Replace and preview
 
@@ -826,6 +834,113 @@ faces of this one line into overlays drawn above it."
             (overlay-put ov 'priority (1+ hl-line-overlay-priority))
             (push ov fate-rg--match-overlays)))
         (setq pos next)))))
+
+;;; A list of places from elsewhere: references
+
+(defvar fate-rg-refs-buffer "*fate-rg references*")
+(defvar-local fate-rg--refs-fetcher nil "Returns the places again, for `g'.")
+
+(defun fate/rg--refs-header ()
+  ;;  area                                   5 references in 2 files
+  (let ((right (format "%d reference%s in %d file%s "
+                       (fate/rg--count) (if (= (fate/rg--count) 1) "" "s")
+                       (length fate-rg--results) (if (= (length fate-rg--results) 1) "" "s"))))
+    (setq header-line-format
+          (list " " (propertize (string-replace "%" "%%" (or fate-rg--keyword "")) 'face 'fate-rg-match)
+                (propertize " " 'display `(space :align-to (- right ,(string-width right))))
+                (propertize right 'face 'shadow)))
+    (force-mode-line-update)))
+
+(defun fate/rg--from-xrefs (xrefs)
+  "Return XREFS as results, (FILE . MATCHES), files in the order they come.
+The text of each line is read from its buffer or file, so that the place
+in the line is right whatever the summary of the xref left out."
+  (let (groups)
+    (dolist (xref xrefs)
+      (let* ((loc (xref-item-location xref))
+             (file (expand-file-name (xref-location-group loc)))
+             (group (or (assoc file groups) (car (push (list file) groups)))))
+        (push (list (xref-file-location-line loc) (or (xref-file-location-column loc) 0)
+                    (and (xref-match-item-p xref) (xref-match-length xref)))
+              (cdr group))))
+    (mapcar
+     (lambda (group)
+       (let ((file (car group)) (visiting (find-buffer-visiting (car group))))
+         (with-temp-buffer
+           (if visiting (insert-buffer-substring-no-properties visiting)
+             (ignore-errors (insert-file-contents file)))
+           (cons file
+                 (mapcar
+                  (pcase-lambda (`(,line ,col ,len))
+                    (goto-char (point-min))
+                    (forward-line (1- line))
+                    (let* ((text (buffer-substring (point) (min (point-max) (1+ (pos-eol)))))
+                           (col (min col (max 0 (1- (length text)))))
+                           ;; Without a length, the place is the symbol there.
+                           (end (cond (len (min (length text) (+ col len)))
+                                      ((eq (string-match "\\(?:\\sw\\|\\s_\\)+" text col) col)
+                                       (match-end 0)))))
+                      (list file line text (and end (list (list col end nil))))))
+                  (sort (cdr group) :key (lambda (m) (list (car m) (cadr m)))))))))
+     (nreverse groups))))
+
+(defun fate/rg-refs-refresh ()
+  "Ask again for the places of the list."
+  (interactive)
+  (let ((xrefs (condition-case nil (funcall fate-rg--refs-fetcher)
+                 (error (user-error "This list cannot be asked for again")))))
+    (setq fate-rg--results (fate/rg--from-xrefs xrefs))
+    (fate/rg--render)))
+
+(defun fate/rg-refs-not-here ()
+  "Say that the key is for a search, not for a list of places."
+  (interactive)
+  (user-error "A list of references has no search options; `s' in *fate-rg* searches"))
+
+(defvar-keymap fate-rg-refs-mode-map
+  :parent fate-rg-mode-map
+  "?" #'describe-mode
+  "g" #'fate/rg-refs-refresh)
+(dolist (key '("s" "r" "R" "i" "e" "<" ">" "c" "w" "x" "d" "D" "a" "A"))
+  (keymap-set fate-rg-refs-mode-map key #'fate/rg-refs-not-here))
+
+(define-derived-mode fate-rg-refs-mode fate-rg-mode "fate-rg-refs"
+  "A list of places, the references of a symbol for one, shown like search results.
+\\<fate-rg-refs-mode-map>\\[fate/rg-next] and \\[fate/rg-previous] move between them, \\[fate/rg-preview] shows one in the other
+window, \\[fate/rg-open] goes there, \\[fate/rg-toggle] folds a file, \\[fate/rg-dismiss] drops a file or a line from
+the list, \\[fate/rg-refs-refresh] asks for the list again and \\[fate/rg-close] closes it."
+  ;; Its own state, so that a search can stay open beside it: everything
+  ;; the panel reads is local here.
+  (setq-local fate-rg-buffer (buffer-name)
+              fate-rg--results nil fate-rg--context nil fate-rg--dismissed nil
+              fate-rg--keyword nil fate-rg--replace nil fate-rg--status nil
+              fate-rg--dir default-directory
+              revert-buffer-function (lambda (&rest _) (fate/rg-refs-refresh))))
+
+;;;###autoload
+(defun fate/rg-show-xrefs (fetcher alist)
+  "Show the places FETCHER returns in a panel like the one of `fate/rg'.
+A value for `xref-show-xrefs-function'; ALIST is what xref passes."
+  (let ((xrefs (funcall fetcher))
+        (symbol (thing-at-point 'symbol t))
+        (dir (expand-file-name (or (when-let* ((p (project-current))) (project-root p))
+                                   default-directory))))
+    (if (not (cl-every (lambda (x) (xref-file-location-p (xref-item-location x))) xrefs))
+        ;; Places that are not in files: the plain list knows how to show them.
+        (xref--show-xref-buffer (lambda () xrefs) alist)
+      (with-current-buffer (get-buffer-create fate-rg-refs-buffer)
+        (setq default-directory dir)
+        (fate-rg-refs-mode)
+        (setq fate-rg--keyword symbol
+              fate-rg--refs-fetcher fetcher
+              fate-rg--results (fate/rg--from-xrefs xrefs))
+        (fate/rg--render)
+        (goto-char (point-min))
+        (fate/rg-next)
+        (let ((win (or (get-buffer-window) (display-buffer (current-buffer)))))
+          (set-window-point win (point))
+          (select-window win))
+        (current-buffer)))))
 
 ;;;###autoload
 (defun fate/rg (keyword &optional dir regexp)

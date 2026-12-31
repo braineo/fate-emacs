@@ -378,5 +378,40 @@
     (frg-test--replace-all)
     (should (equal (frg-test--bytes "a.txt") "a\nb\nX\nc\nd\ne\n"))))
 
+(ert-deftest frg-references-beside-a-search ()
+  (frg-test--with-files '(("a.txt" . "one foo\n  call(foo_bar, 1)\n") ("sub/b.txt" . "x\n\tfoo_bar here\n"))
+    (frg-test--search "foo")
+    (let* ((searched fate-rg--results)
+           (a (expand-file-name "a.txt" dir)) (b (expand-file-name "sub/b.txt" dir))
+           ;; As a language server client gives them: the summary trimmed,
+           ;; the column counted in the whole line, files in any order.
+           (xrefs (list (xref-make "foo_bar here" (xref-make-file-location b 2 1))
+                        (xref-make "call(foo_bar, 1)" (xref-make-file-location a 2 7))))
+           (default-directory dir)
+           (buf (fate/rg-show-xrefs (lambda () xrefs) nil)))
+      (unwind-protect
+          (with-current-buffer buf
+            (should (equal (buffer-name) "*fate-rg references*"))
+            ;; The search is as it was, in its own buffer.
+            (should (eq fate-rg--results (buffer-local-value 'fate-rg--results (current-buffer))))
+            (should (equal (default-value 'fate-rg--results) searched))
+            (should (get-buffer "*fate-rg*"))
+            (should (equal (mapcar (lambda (l) (string-trim (replace-regexp-in-string "[^ -~]" "" l)))
+                                   (split-string (buffer-substring-no-properties (point-min) (point-max)) "\n" t))
+                           '("b.txt  sub 1" "2  foo_bar here" "a.txt 1" "2  call(foo_bar, 1)")))
+            ;; The symbol at the place is what is marked, from the line itself.
+            (should (equal (fate/rg--item) (list b 2 "\tfoo_bar here\n" '((1 8 nil)))))
+            (fate/rg-next)
+            (should (equal (nth 3 (fate/rg--item)) '((7 14 nil))))
+            (with-selected-window (fate/rg--goto-match (fate/rg--item))
+              (should (equal (buffer-file-name) a))
+              (should (looking-at "foo_bar, 1")))
+            ;; Keys of the search say so; the list can be asked for again.
+            (should-error (fate/rg-refs-not-here) :type 'user-error)
+            (setq xrefs (cdr xrefs))
+            (fate/rg-refs-refresh)
+            (should (= (fate/rg--count) 1)))
+        (kill-buffer buf)))))
+
 (provide 'test-fate-rg)
 ;;; test-fate-rg.el ends here
