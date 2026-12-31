@@ -34,7 +34,7 @@
 
    [""
     ("h" "Highlight" symbol-overlay-transient)
-    ("l" "Language Server" lsp-transient)]
+    ("l" "Language Server" fate-lsp-menu)]
 
    ["Notes"
     ("n" "Org Node" org-node-transient)]

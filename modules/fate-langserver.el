@@ -53,7 +53,7 @@ where a server can answer.")
   ;; The working copy, with the core built there by `cargo build --release'.
   :ensure nil
   :load-path "~/Develop/fate-lsp"
-  :commands (fate-lsp-mode)
+  :commands (fate-lsp-mode fate-lsp-menu)
   :init
   (dolist (mode fate/langserver-modes)
     (add-hook (intern (format "%s-hook" mode)) #'fate/langserver-enable))
@@ -65,28 +65,10 @@ where a server can answer.")
   :bind
   (:map fate-lsp-mode-map
     ([remap view-hello-file] . fate-lsp-hover))
-  :init
-  (with-eval-after-load 'transient
-    (transient-define-prefix lsp-transient ()
-      "LSP Transient"
-
-      [["Action"
-        ("f" "Format" fate-lsp-format-buffer)
-        ("r" "Rename" fate-lsp-rename)
-        ("x" "Action" fate-lsp-code-actions)
-        ("c" "Command" fate-lsp-run-command)]
-       ["Code"
-        ("i" "Implementation" fate-lsp-find-implementation)
-        ("t" "Type definition" fate-lsp-find-type-definition)
-        ("D" "Definition" xref-find-definitions)
-        ("R" "References" xref-find-references)
-        ("<" "Callers" fate-lsp-incoming-calls)
-        (">" "Callees" fate-lsp-outgoing-calls)]
-       ["Debug"
-        ("o" "Documentation" fate-lsp-hover)
-        ("d" "Diagnostic" flycheck-list-errors)
-        ("s" "Servers" fate-lsp-describe)
-        ("M-r" "Restart" fate-lsp-restart)]])))
+  :config
+  ;; The menu of fate-lsp, with the list of errors of Flycheck added.
+  (transient-append-suffix 'fate-lsp-menu "o"
+    '("d" "Diagnostics" flycheck-list-errors)))
 
 
 
