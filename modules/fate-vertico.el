@@ -150,7 +150,11 @@
     ;; Lists (references) in a panel like the search; a choice of
     ;; definitions in the minibuffer.
     (setq xref-show-xrefs-function #'fate/rg-show-xrefs
-          xref-show-definitions-function #'consult-xref))
+          xref-show-definitions-function #'consult-xref)
+    ;; M-? takes the symbol at point without asking, as M-. does; with no
+    ;; symbol there, or with C-u, it still asks.
+    (when (eq (car-safe xref-prompt-for-identifier) 'not)
+      (add-to-list 'xref-prompt-for-identifier 'xref-find-references t)))
 
   :config
   ;; Optionally configure preview. The default value
