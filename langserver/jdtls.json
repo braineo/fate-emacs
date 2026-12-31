@@ -1,0 +1,123 @@
+{
+  "name": "jdtls",
+  "languageId": "java",
+  "command": [
+    "jdtls",
+    "--jvm-arg=-Djava.import.generatesMetadataFilesAtProjectRoot=false"
+  ],
+  "settings": {
+    "java": {
+      "maxConcurrentBuilds": 1,
+      "autobuild": {
+        "enabled": false
+      },
+      "import": {
+        "maven": {
+          "enabled": true
+        }
+      },
+      "configuration": {
+        "updateBuildConfiguration": "automatic",
+        "checkProjectSettingsExclusions": true
+      },
+      "project": {
+        "importHint": true,
+        "importOnFirstTimeStartup": "automatic",
+        "referencedLibraries": [
+          "lib/**"
+        ]
+      },
+      "server": {
+        "launchMode": "Hybrid"
+      },
+      "completion": {
+        "guessMethodArguments": true,
+        "overwrite": true,
+        "enabled": true,
+        "favoriteStaticMembers": [
+          "org.junit.Assert.*",
+          "org.junit.Assume.*",
+          "org.junit.jupiter.api.Assertions.*",
+          "org.junit.jupiter.api.Assumptions.*",
+          "org.junit.jupiter.api.DynamicContainer.*",
+          "org.junit.jupiter.api.DynamicTest.*",
+          "org.mockito.Mockito.*",
+          "org.mockito.ArgumentMatchers.*",
+          "org.mockito.Answers.*"
+        ]
+      },
+      "jdt": {
+        "ls": {
+          "androidSupport": {
+            "enabled": true
+          }
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "textDocument": {
+      "hover": {
+        "contentFormat": [
+          "markdown"
+        ]
+      }
+    }
+  },
+  "initializationOptions": {
+    "settings": {
+      "java": {
+        "maxConcurrentBuilds": 1,
+        "autobuild": {
+          "enabled": false
+        },
+        "import": {
+          "maven": {
+            "enabled": true
+          }
+        },
+        "configuration": {
+          "updateBuildConfiguration": "automatic",
+          "checkProjectSettingsExclusions": true
+        },
+        "project": {
+          "importHint": true,
+          "importOnFirstTimeStartup": "automatic",
+          "referencedLibraries": [
+            "lib/**"
+          ]
+        },
+        "server": {
+          "launchMode": "Hybrid"
+        },
+        "completion": {
+          "guessMethodArguments": true,
+          "overwrite": true,
+          "enabled": true,
+          "favoriteStaticMembers": [
+            "org.junit.Assert.*",
+            "org.junit.Assume.*",
+            "org.junit.jupiter.api.Assertions.*",
+            "org.junit.jupiter.api.Assumptions.*",
+            "org.junit.jupiter.api.DynamicContainer.*",
+            "org.junit.jupiter.api.DynamicTest.*",
+            "org.mockito.Mockito.*",
+            "org.mockito.ArgumentMatchers.*",
+            "org.mockito.Answers.*"
+          ]
+        },
+        "jdt": {
+          "ls": {
+            "androidSupport": {
+              "enabled": true
+            }
+          }
+        }
+      }
+    },
+    "extendedClientCapabilities": {
+      "classFileContentsSupport": true,
+      "overrideMethodsPromptSupport": true
+    }
+  }
+}

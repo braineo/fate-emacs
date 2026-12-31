@@ -58,12 +58,29 @@
   (clrhash acm-icon-cache)
   (clrhash lsp-bridge-breadcrumb--icon-cache))
 
+;; lsp-bridge takes the git root as the project, but jdtls and kotlin-lsp need
+;; the directory of the Gradle settings, which may be deeper.
+(defvar lsp-bridge-get-project-path-by-filepath)
+(defun fate/lsp-bridge-project-path (filename)
+  "Return the Gradle root of FILENAME for Java and Kotlin, else the default."
+  (if-let* (((member (file-name-extension filename) '("java" "kt" "kts")))
+            (root (locate-dominating-file
+                   filename
+                   (lambda (dir)
+                     (or (file-exists-p (expand-file-name "settings.gradle" dir))
+                         (file-exists-p (expand-file-name "settings.gradle.kts" dir)))))))
+      (directory-file-name (expand-file-name root))
+    (let (lsp-bridge-get-project-path-by-filepath)
+      (lsp-bridge--get-project-path-func filename))))
+
 (use-package lsp-bridge
   :vc (:url "https://github.com/manateelazycat/lsp-bridge")
   ;; Load after 1s idle, off the startup path.  Buffers opened before then
   ;; don't get `lsp-bridge-mode' until reverted.
   :defer 1
   :config
+  ;; Before `global-lsp-bridge-mode', which reads the list of hooks.
+  (add-to-list 'lsp-bridge-default-mode-hooks 'kotlin-ts-mode-hook)
   (global-lsp-bridge-mode)
   (add-to-list 'display-buffer-alist
              `(,(regexp-quote "*lsp-bridge-ref*")
@@ -75,6 +92,12 @@
   (add-to-list
     'lsp-bridge-single-lang-server-extension-list
     '(("less") . "vscode-css-language-server"))
+  (add-to-list
+    'lsp-bridge-single-lang-server-extension-list
+    '(("kt" "kts") . "kotlin-lsp"))
+  ;; jdtls does not look in `lsp-bridge-user-langserver-dir'.
+  (setq lsp-bridge-jdtls-default-file
+        (expand-file-name "langserver/jdtls.json" fate-directory))
   ;; The theme says what the icons of the completion popup look like.
   (pcase-dolist (`(,kind . ,icon) acm-icon-alist)
     (setf (nth 2 icon) (fate/acm-icon-face kind)))
@@ -87,6 +110,7 @@
   (acm-enable-capf t)
   (acm-backend-lsp-match-mode "fuzzy")
   (lsp-bridge-user-langserver-dir (expand-file-name "langserver" fate-directory))
+  (lsp-bridge-get-project-path-by-filepath #'fate/lsp-bridge-project-path)
   (lsp-bridge-enable-completion-in-string t)
   (lsp-bridge-python-lsp-server "ty")
   (lsp-bridge-python-multi-lsp-server "ty_ruff")

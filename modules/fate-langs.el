@@ -39,7 +39,8 @@
   ;; Only list grammars for installed modes that are not built in.
   (dolist (source
            '((graphql    "https://github.com/bkegley/tree-sitter-graphql")
-             (typst      "https://github.com/uben0/tree-sitter-typst" "master" "src")))
+             (typst      "https://github.com/uben0/tree-sitter-typst" "master" "src")
+             (kotlin     "https://github.com/fwcd/tree-sitter-kotlin")))
     (add-to-list 'treesit-language-source-alist source))
   :custom
   (treesit-font-lock-level 4)
@@ -49,7 +50,7 @@
   (treesit-enabled-modes '(c-ts-mode c++-ts-mode c-or-c++-ts-mode cmake-ts-mode
                            toml-ts-mode css-ts-mode js-ts-mode json-ts-mode
                            python-ts-mode bash-ts-mode yaml-ts-mode
-                           dockerfile-ts-mode)))
+                           dockerfile-ts-mode java-ts-mode)))
 
 (use-package compile
   :ensure nil
@@ -125,6 +126,10 @@ When FORCE is set, clone and reinstall grammar."
   :ensure nil
   :bind (:map toml-ts-mode-map
           ("C-c C-l" . apheleia-format-buffer)))
+
+;; The grammar is kept by `fate/treesit-install-language-grammars'.
+(use-package kotlin-ts-mode
+  :mode "\\.kts?\\'")
 
 (use-package swift-mode
   :mode (("\\.swift\\'" . swift-mode)))

@@ -1,0 +1,10 @@
+{
+  "name": "kotlin-lsp",
+  "languageId": "kotlin",
+  "command": [
+    "kotlin-lsp",
+    "--stdio"
+  ],
+  "settings": {},
+  "initializationOptions": {}
+}
