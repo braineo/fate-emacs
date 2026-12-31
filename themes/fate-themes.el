@@ -8,7 +8,7 @@
 ;; counterparts `fate-paper' (near white) and `fate-mist' (pale slate), stand on
 ;; top of the Modus themes: this is a palette of theirs with other values, so every
 ;; package they style is styled here as well, plus the faces of what they do
-;; not know: lsp-bridge, acm, codediff and the packages in user-lisp/.
+;; not know: fate-lsp, codediff and the packages in user-lisp/.
 ;;
 ;; The colours follow five rules:
 ;;
@@ -115,8 +115,7 @@
     (bg-paren-match      "#2c3d5d")
     (bg-paren-expression "#241625")
 
-    ;; Marks under text.  lsp-bridge writes its tooltips in these colors, so
-    ;; they have to be legible.
+    ;; Marks under text.
     (underline-err "#ff525b")
     (underline-warning "#e8cf23")
     (underline-note "#30aff8")
@@ -357,8 +356,6 @@
     ((:foreground ,fg-dim) doom-modeline-buffer-path doom-modeline-project-dir
      doom-modeline-project-parent-dir doom-modeline-project-root-dir)
     ((:inherit bold :foreground ,blue-cooler) doom-modeline-buffer-modified)
-    ((:foreground ,cyan) lsp-bridge-alive-mode-line)
-    ((:foreground ,err) lsp-bridge-kill-mode-line)
 
     ;; Start page
     ((:inherit bold :foreground ,blue-cooler) fate-landing-heading fate-landing-key)
@@ -412,31 +409,11 @@
      marginalia-size marginalia-date)
 
     ;; Completion popup
-    ((:foreground ,fg-dim :strike-through t) acm-deprecated-face)
+    ((:foreground ,fg-dim :strike-through t) corfu-deprecated)
 
-    ;; lsp-bridge
-    ((:underline (:style wave :color ,err)) lsp-bridge-diagnostics-error-face)
-    ((:underline (:style wave :color ,warning)) lsp-bridge-diagnostics-warning-face)
-    ((:underline (:style dashes :color ,blue-cooler)) lsp-bridge-diagnostics-info-face)
-    ((:underline (:style dashes :color ,fg-dim)) lsp-bridge-diagnostics-hint-face)
-    ((:inherit italic :foreground ,fg-dim) lsp-bridge-inlay-hint-face
-     lsp-bridge-dart-closing-label-face)
-    ((:background ,bg-hover) lsp-bridge-font-lock-flash)
-    ((:background ,bg-completion) lsp-bridge-document-highlight-face)
-    ((:background ,bg-hover :foreground ,fg-main) lsp-bridge-peek--highlight-symbol-face)
-    ((:height 15 :background ,border :extend t) lsp-bridge-peek-border-face)
-    ((:inherit fate-chip) lsp-bridge-peek-ace-str-face
-     lsp-bridge-ref-font-lock-header-line-edit-mode)
-    ((:foreground ,fg-dim) lsp-bridge-ref-font-lock-header-line-text
-     lsp-bridge-ref-font-lock-command lsp-bridge-ref-font-lock-line-number
-     lsp-bridge-ref-font-lock-column-number lsp-bridge-ref-font-lock-position-splitter)
-    ((:inherit bold :foreground ,fg-main) lsp-bridge-ref-font-lock-file)
-    ((:background ,bg-search-static :foreground ,fg-main) lsp-bridge-ref-font-lock-match)
-    ((:foreground ,err) lsp-bridge-ref-font-lock-diagnostic)
-    ((:background ,bg-added-refine :foreground ,fg-main)
-     lsp-bridge-ref-font-lock-mark-changed)
-    ((:foreground ,err :strike-through t) lsp-bridge-ref-font-lock-mark-deleted)
-    ((:foreground ,name) lsp-bridge-ref-font-lock-function-location)
+    ;; fate-lsp
+    ((:inherit italic :foreground ,fg-dim) fate-lsp-inlay-hint)
+    ((:background ,bg-completion) fate-lsp-highlight)
 
     ;; Diffs, and the packages in user-lisp/
     ((:background ,bg-added-faint :extend t) codediff-added fate-review-added)

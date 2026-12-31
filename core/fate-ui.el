@@ -125,9 +125,9 @@
         `(mc/cursor-bar-face ((,c :background ,cursor)))
         `(mc/cursor-face ((,c :background ,cursor :foreground ,bg-main)))
         ;; Completion popup
-        `(acm-frame-default-face ((,c :background ,bg-dim :foreground ,fg-main)))
-        `(acm-frame-border-face ((,c :background ,border)))
-        `(acm-frame-select-face ((,c :background ,bg-completion :foreground ,fg-main)))
+        `(corfu-default ((,c :background ,bg-dim :foreground ,fg-main)))
+        `(corfu-border ((,c :background ,border)))
+        `(corfu-current ((,c :background ,bg-completion :foreground ,fg-main)))
         ;; The gap between windows is one with their background
         `(window-divider ((,c :foreground ,bg-main)))
         `(window-divider-first-pixel ((,c :foreground ,bg-main)))
@@ -141,8 +141,6 @@
 
   ;; However the theme is loaded; `load-theme' runs no hook of Modus.
   (add-hook 'enable-theme-functions #'fate/modus-themes-custom-faces)
-  ;; acm mixes colors of its own over its faces whenever a theme is loaded.
-  (advice-add 'acm-frame-init-colors :override #'ignore)
   ;; Have `modus-themes-select' and the like offer the Fate themes as well.
   (modus-themes-include-derivatives-mode)
   ;; Loading a theme takes a while.  Its name is enough for Modus to switch to
@@ -190,7 +188,7 @@ Make the fringes as wide as a character, for the text to be in line."
 
 (dolist (hook '(fate-rg-mode-hook fate-portfolio-view-mode-hook
                 fate-worldtime-mode-hook fate-currency-mode-hook
-                lsp-bridge-ref-mode-hook help-mode-hook
+                help-mode-hook
                 helpful-mode-hook compilation-mode-hook
                 flycheck-error-list-mode-hook minibuffer-setup-hook))
   (add-hook hook #'fate/panel-background))

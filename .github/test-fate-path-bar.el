@@ -131,34 +131,6 @@
     (fate-path-bar--turn-on)
     (should-not fate-path-bar-mode)))
 
-(defvar lsp-bridge-breadcrumb-mode nil)
-(defvar lsp-bridge-breadcrumb--last-response '((:name "Outer" :kind "Class" :pos 1)
-                                               (:name "inner" :kind "Method" :pos 4)))
-
-(ert-deftest fpb-test-breadcrumb ()
-  "The bar takes the breadcrumb in, whichever of the two comes first."
-  (let ((bar (list fate-path-bar--format))
-        (theirs (list fate-path-bar--breadcrumb-format)))
-    (cl-letf (((symbol-function 'lsp-bridge-breadcrumb--header-line) #'ignore)
-              ((symbol-function 'lsp-bridge-breadcrumb--icon) (lambda (&rest _) " "))
-              ((symbol-function 'acm-backend-lsp-position-to-point) #'identity))
-      (dolist (first '(ours theirs))
-        (fpb-test--with-file "a.el" ";; a b"
-          (setq-local lsp-bridge-breadcrumb-mode t)
-          (when (eq first 'ours) (fate-path-bar--turn-on))
-          (push (car theirs) header-line-format)
-          (if (eq first 'ours) (fate-path-bar--take-breadcrumb) (fate-path-bar--turn-on))
-          (should (equal header-line-format bar))
-          (should (equal (fpb-test--bar) "lab › a.el › Outer › inner"))
-          (should (fpb-test--click "inner"))
-          (should (= (point) 4))
-          ;; Without lsp-bridge the mode of the buffer says where point is.
-          (setq lsp-bridge-breadcrumb-mode nil)
-          (should (equal (fpb-test--bar) "lab › a.el"))
-          (setq lsp-bridge-breadcrumb-mode t)
-          (fate-path-bar-mode -1)
-          (should (equal header-line-format theirs)))))))
-
 (ert-deftest fpb-test-names ()
   "What is outside gives way first, and the innermost is cut at last."
   (let* ((names '("Component" "handler" "toggle"))

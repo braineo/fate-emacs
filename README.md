@@ -37,7 +37,7 @@ Besides the third-party packages, the configuration ships its own, in `user-lisp
 | `fate/worldtime`      | Compare time zones side by side                                                                             |
 | `fate-calendar`       | China and Japan public holidays, and China's make-up working days, in the calendar                          |
 
-Code intelligence comes from [lsp-bridge](https://github.com/manateelazycat/lsp-bridge), which needs its own Python dependencies: see its README.
+Code intelligence comes from [fate-lsp](https://github.com/braineo/fate-lsp), set up in `modules/fate-langserver.el`. Its core is a program that is downloaded the first time it is needed. Servers and languages beyond its built-in ones are in `langserver/fate-lsp.toml`.
 
 ## Local LLM
 

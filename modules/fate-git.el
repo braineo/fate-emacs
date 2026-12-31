@@ -107,7 +107,6 @@
    '(("\\(?:^\\|[^[:alnum:]]\\)\\(@[[:alnum:]._-]+\\)" 1 'markdown-link-face)))
   :custom
   (forge-post-mode-hook '(visual-line-mode
-                           lsp-bridge-mode
                            fate/forge-user-reference-setup
                            fate/review-image-setup) "exclude flyspell since jinx is running."))
 

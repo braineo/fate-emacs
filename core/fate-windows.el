@@ -92,7 +92,6 @@
                               "Output\\*$"
                               "\\*Async Shell Command\\*"
                               "\\*fate-rg\\*"
-                              lsp-bridge-ref-mode
                               help-mode  helpful-mode
                               compilation-mode)))
 

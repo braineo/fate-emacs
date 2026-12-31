@@ -1,0 +1,66 @@
+# Servers and languages for fate-lsp, on top of its built-in definitions
+# (languages.toml in the fate-lsp repository). A server or language here
+# replaces the built-in one of the same name whole. Settings that belong to a project go in
+# its .vscode/settings.json.
+
+[server.rust-analyzer]
+adapter = "rust-analyzer"
+roots = ["Cargo.toml"]
+root = "outermost"
+vscode-extension = "rust-lang.rust-analyzer"
+command = "rust-analyzer"
+
+# rust-analyzer reads its options at start and asks for them again later
+# under "rust-analyzer": the same values twice.
+[server.rust-analyzer.initialization-options]
+check = { command = "clippy" }
+cargo = { features = "all", buildScripts = { enable = true } }
+completion = { addCallParenthesis = true, addCallArgumentSnippets = false, postfix = { enable = false }, autoimport = { enable = true } }
+procMacro = { enable = true }
+lens = { enable = false }
+
+[server.rust-analyzer.settings.rust-analyzer]
+check = { command = "clippy" }
+cargo = { features = "all", buildScripts = { enable = true } }
+completion = { addCallParenthesis = true, addCallArgumentSnippets = false, postfix = { enable = false }, autoimport = { enable = true } }
+procMacro = { enable = true }
+lens = { enable = false }
+
+[server.ty]
+command = "uv"
+args = ["run", "ty", "server"]
+roots = ["pyproject.toml", "setup.py"]
+# Given so that the settings below are not sent at start, where ty does not
+# know them; it asks for them afterwards.
+initialization-options = { logLevel = "info" }
+
+[server.ty.settings.ty]
+diagnosticMode = "openFilesOnly"
+inlayHints = { variableTypes = true, callArgumentNames = true }
+completions = { autoImport = true }
+
+[server.tsgo]
+command = "tsgo"
+args = ["--lsp", "-stdio"]
+roots = ["package.json"]
+root = "outermost"
+
+[server.tsgo.initialization-options.preferences]
+includeCompletionsForModuleExports = true
+importModuleSpecifierPreference = "relative"
+autoImportSpecifierExcludeRegexes = ["^@mui/[^/]+$", "^@babylonjs/[^/]+$"]
+
+[[language]]
+name = "python"
+extensions = ["py", "pyi"]
+servers = ["ty", "ruff"]
+
+[[language]]
+name = "typescript"
+extensions = ["ts", "mts", "cts"]
+servers = ["tsgo", { name = "eslint", only = ["diagnostics", "code-action"] }]
+
+[[language]]
+name = "typescriptreact"
+extensions = ["tsx"]
+servers = ["tsgo", { name = "eslint", only = ["diagnostics", "code-action"] }]

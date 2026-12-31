@@ -32,6 +32,12 @@
 (use-package yasnippet-snippets
   :after yasnippet)
 
+;; The popup for `completion-at-point-functions', which fate-lsp fills.
+(use-package corfu
+  :hook (after-init . global-corfu-mode)
+  :custom
+  (corfu-auto t))
+
 (keymap-global-set "M-/" #'hippie-expand)
 
 (setopt hippie-expand-try-functions-list

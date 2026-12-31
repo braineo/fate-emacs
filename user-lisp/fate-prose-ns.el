@@ -276,9 +276,6 @@ Syntax in it is blanked out, which keeps the offsets."
 (add-to-list 'flycheck-checkers 'fate-prose t)
 ;; Org has a checker of its own, which flycheck picks first
 (flycheck-add-next-checker 'org-lint '(t . fate-prose) t)
-;; lsp-bridge's checker takes a buffer over, so ours has to follow it
-(with-eval-after-load 'fate-flycheck-bridge
-  (flycheck-add-next-checker 'lsp-bridge '(t . fate-prose) t))
 
 (provide 'fate-prose-ns)
 ;;; fate-prose-ns.el ends here

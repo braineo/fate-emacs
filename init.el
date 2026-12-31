@@ -39,7 +39,7 @@
 (require 'fate-assist)
 (require 'fate-writing)
 (require 'fate-flycheck)
-(require 'fate-lsp)
+(require 'fate-langserver)
 (require 'fate-transient)
 (require 'fate-docker)
 (with-eval-after-load 'calendar (require 'fate-calendar))
