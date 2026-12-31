@@ -131,6 +131,32 @@
     (fate-path-bar--turn-on)
     (should-not fate-path-bar-mode)))
 
+(defvar fate-lsp-mode nil)
+
+(ert-deftest fpb-test-symbols ()
+  "Where fate-lsp runs, the bar shows the symbols its server has around point."
+  (let (symbols refresh)
+    (cl-letf (((symbol-function 'fate-lsp-symbol-trail)
+               (lambda (&optional refreshed) (setq refresh refreshed) symbols)))
+      (fpb-test--with-file "a.el" "(defun outer ()\n  (inner))\n"
+        (fate-path-bar-mode)
+        (setq-local fate-lsp-mode t)
+        ;; Nothing from the server yet: the mode says where point is.
+        (goto-char 20)
+        (should (equal (fpb-test--bar) "lab › a.el › outer"))
+        ;; The answer comes in later, and the bar takes it.
+        (setq symbols '((:name "Outer" :kind "Class" :point 1)
+                        (:name "inner" :kind "Method" :point 4)))
+        (funcall refresh)
+        (should (string-match-p "\\`lab › a.el › .*Outer › .*inner\\'" (fpb-test--bar)))
+        (should (fpb-test--click "inner"))
+        (should (= (point) 4))
+        ;; Without fate-lsp it is the mode again.
+        (setq-local fate-lsp-mode nil)
+        (goto-char 20)
+        (setq fate-path-bar--trail-at nil)
+        (should (equal (fpb-test--bar) "lab › a.el › outer"))))))
+
 (ert-deftest fpb-test-names ()
   "What is outside gives way first, and the innermost is cut at last."
   (let* ((names '("Component" "handler" "toggle"))

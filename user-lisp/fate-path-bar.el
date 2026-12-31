@@ -9,9 +9,10 @@
 ;; and in it down to the function or heading point is in.  It stays while the
 ;; text scrolls below it.
 ;;
-;; What is in the file comes from the headings of Org and Markdown, or from
-;; the mode.  A click on a directory lists the files in it, to visit one.  A
-;; buffer with a header line of its own keeps that.
+;; What is in the file comes from the language server where fate-lsp runs,
+;; else from the headings of Org and Markdown or from the mode.  A click on a
+;; directory lists the files in it, to visit one; a click on a name from the
+;; server goes there.  A buffer with a header line of its own keeps that.
 ;; The mode line, with the path gone from it, has room for how the buffer
 ;; stands.
 
@@ -24,6 +25,9 @@
 
 (defvar doom-modeline-buffer-file-name-style)
 (declare-function doom-modeline-update-buffer-file-name "doom-modeline-segments")
+(defvar fate-lsp-mode)
+(declare-function fate-lsp-symbol-trail "fate-lsp-mode")
+(declare-function nerd-icons-codicon "nerd-icons")
 (declare-function org-get-outline-path "org")
 (declare-function org-before-first-heading-p "org")
 (declare-function project-root "project")
@@ -65,11 +69,63 @@
             (setq level this))))
       headings)))
 
+(defconst fate-path-bar--kinds
+  '(("File" "file" shadow)
+    ("Module" "namespace" font-lock-type-face)
+    ("Namespace" "namespace" font-lock-type-face)
+    ("Package" "namespace" font-lock-type-face)
+    ("Class" "class" font-lock-type-face)
+    ("Interface" "interface" font-lock-type-face)
+    ("Struct" "structure" font-lock-type-face)
+    ("Enum" "enum" font-lock-type-face)
+    ("TypeParameter" "parameter" font-lock-type-face)
+    ("Method" "method" font-lock-function-name-face)
+    ("Function" "method" font-lock-function-name-face)
+    ("Constructor" "method" font-lock-function-name-face)
+    ("Property" "property" font-lock-variable-name-face)
+    ("Field" "field" font-lock-variable-name-face)
+    ("Variable" "variable" font-lock-variable-name-face)
+    ("Constant" "constant" font-lock-constant-face)
+    ("EnumMember" "enum_member" font-lock-constant-face)
+    ("String" "string" font-lock-string-face)
+    ("Number" "numeric" font-lock-constant-face)
+    ("Boolean" "boolean" font-lock-constant-face)
+    ("Array" "array" font-lock-variable-name-face)
+    ("Object" "namespace" font-lock-variable-name-face)
+    ("Key" "key" font-lock-keyword-face)
+    ("Event" "event" font-lock-keyword-face)
+    ("Operator" "operator" font-lock-keyword-face))
+  "For a kind of symbol, as fate-lsp names it: its codicon and its face.")
+
+(defun fate-path-bar--icon (kind)
+  "Return the icon of a symbol of KIND followed by a space, or an empty string."
+  (pcase-let ((`(,icon ,face) (alist-get kind fate-path-bar--kinds '("misc" shadow) nil #'equal)))
+    (if (fboundp 'nerd-icons-codicon)
+        (concat (nerd-icons-codicon (concat "nf-cod-symbol_" icon) :face face) " ")
+      "")))
+
+(defun fate-path-bar--refresh ()
+  "Have the bar ask anew what point is in: the server has a new answer."
+  (setq fate-path-bar--trail-at nil)
+  (fate-path-bar--update))
+
+(defun fate-path-bar--symbols ()
+  "Return what point is in as the language server has it, as buttons.
+Nil where fate-lsp does not run or its server lists no symbols."
+  (when (bound-and-true-p fate-lsp-mode)
+    (mapcar (pcase-lambda ((map :name :kind :point))
+              (concat (fate-path-bar--icon kind)
+                      (fate-path-bar--button
+                       name (concat name "\nmouse-1: Go there")
+                       (lambda () (push-mark) (goto-char point)))))
+            (fate-lsp-symbol-trail #'fate-path-bar--refresh))))
+
 (defun fate-path-bar--trail ()
   "Return the names of what point is in, from outside to inside."
   (ignore-errors
     (save-match-data
-      (cond ((derived-mode-p 'org-mode)
+      (cond ((fate-path-bar--symbols))
+            ((derived-mode-p 'org-mode)
              (unless (org-before-first-heading-p)
                (mapcar #'substring-no-properties (org-get-outline-path t))))
             ((derived-mode-p 'markdown-mode 'markdown-ts-mode)
@@ -95,7 +151,8 @@
       (unless (equal at fate-path-bar--trail-at)
         (setq fate-path-bar--trail-at at)
         (let ((trail (fate-path-bar--trail)))
-          (unless (equal trail fate-path-bar--trail)
+          ;; Names from the server may be the same and yet go elsewhere.
+          (unless (equal-including-properties trail fate-path-bar--trail)
             (setq fate-path-bar--trail trail)
             (force-mode-line-update)))))))
 
