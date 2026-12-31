@@ -59,6 +59,9 @@ where a server can answer.")
     (add-hook (intern (format "%s-hook" mode)) #'fate/langserver-enable))
   :custom
   (fate-lsp-config-file (expand-file-name "langserver/fate-lsp.toml" fate-directory))
+  ;; Imports sorted and the unused ones dropped before each save, where a
+  ;; server offers it.
+  (fate-lsp-code-actions-on-save '("source.organizeImports"))
   :bind
   (:map fate-lsp-mode-map
     ([remap view-hello-file] . fate-lsp-hover))
