@@ -76,7 +76,7 @@
       (calendar-mode :select t :size 0.2 :align bottom)
       ((help-mode helpful-mode)  :select t :size 80 :align right)
       ;; The search and the list of references take turns in one side window.
-      (("*fate-rg*" "*fate-rg references*") :select t :size 0.35 :align right))))
+      (("*fate-rg*" "*fate-rg references*" "*fate-lsp calls*") :select t :size 0.35 :align right))))
 
 (use-package popper
   :hook (after-init . popper-mode)
@@ -94,6 +94,7 @@
                               "\\*Async Shell Command\\*"
                               "\\*fate-rg\\*"
                               "\\*fate-rg references\\*"
+                              "\\*fate-lsp calls\\*"
                               help-mode  helpful-mode
                               compilation-mode)))
 
