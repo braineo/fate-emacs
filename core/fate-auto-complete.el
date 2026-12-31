@@ -24,19 +24,49 @@
 
 ;;; Code:
 
-(use-package yasnippet
-  :commands (yas-reload-all)
-  :config (yas-reload-all)
-  :hook (prog-mode . yas-minor-mode))
-
-(use-package yasnippet-snippets
-  :after yasnippet)
-
-;; The popup for `completion-at-point-functions', which fate-lsp fills.
-(use-package corfu
-  :hook (after-init . global-corfu-mode)
+;; Snippets: my own are in the file `templates', and fate-lsp expands
+;; those of language servers with it.  TAB goes to the next field.
+(use-package tempel
+  :commands (tempel-complete tempel-insert)
   :custom
-  (corfu-auto t))
+  (tempel-path (expand-file-name "templates" fate-directory))
+  :bind
+  (:map tempel-map
+    ("TAB" . tempel-next)
+    ("<backtab>" . tempel-previous)))
+
+;; The popup for `completion-at-point-functions', which fate-lsp fills.  It
+;; opens on the first character, as acm's did; after a character a server
+;; names (a dot), fate-lsp asks for it itself.
+(use-package corfu
+  :hook ((after-init . global-corfu-mode)
+         ;; Documentation beside the chosen candidate.
+         (global-corfu-mode . corfu-popupinfo-mode))
+  :custom
+  (corfu-auto t)
+  (corfu-auto-prefix 1)
+  (corfu-auto-delay 0.05)
+  ;; As wide as acm's menu was: the kind of each candidate lines up on
+  ;; the right, and the popup does not change width with every key.
+  (corfu-min-width 44)
+  (corfu-count 10)
+  (corfu-popupinfo-delay '(0.5 . 0.2)))
+
+;; An icon for the kind of each candidate, in the colours of the theme.
+(use-package nerd-icons-corfu
+  :after corfu
+  :config
+  (add-to-list 'corfu-margin-formatters #'nerd-icons-corfu-formatter))
+
+;; Where no mode or language server has candidates: file names after a
+;; slash, then snippets and words of the open buffers together.
+(use-package cape
+  :commands (cape-file cape-dabbrev cape-capf-super)
+  :init
+  (add-hook 'completion-at-point-functions #'cape-file)
+  (add-hook 'completion-at-point-functions
+            (cape-capf-super #'tempel-complete #'cape-dabbrev)
+            90))
 
 (keymap-global-set "M-/" #'hippie-expand)
 

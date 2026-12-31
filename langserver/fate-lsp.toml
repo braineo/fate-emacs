@@ -39,13 +39,13 @@ diagnosticMode = "openFilesOnly"
 inlayHints = { variableTypes = true, callArgumentNames = true }
 completions = { autoImport = true }
 
-[server.tsgo]
-command = "tsgo"
+[server.tsc]
+command = "tsc"
 args = ["--lsp", "-stdio"]
 roots = ["package.json"]
 root = "outermost"
 
-[server.tsgo.initialization-options.preferences]
+[server.tsc.initialization-options.preferences]
 includeCompletionsForModuleExports = true
 importModuleSpecifierPreference = "relative"
 autoImportSpecifierExcludeRegexes = ["^@mui/[^/]+$", "^@babylonjs/[^/]+$"]
@@ -58,9 +58,9 @@ servers = ["ty", "ruff"]
 [[language]]
 name = "typescript"
 extensions = ["ts", "mts", "cts"]
-servers = ["tsgo", { name = "eslint", only = ["diagnostics", "code-action"] }]
+servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
 
 [[language]]
 name = "typescriptreact"
 extensions = ["tsx"]
-servers = ["tsgo", { name = "eslint", only = ["diagnostics", "code-action"] }]
+servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]

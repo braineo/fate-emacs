@@ -33,21 +33,26 @@
 (defconst fate/langserver-modes
   '(rust-ts-mode rust-mode python-ts-mode python-mode c-ts-mode c++-ts-mode
     go-ts-mode go-mode typescript-ts-mode tsx-ts-mode js-ts-mode css-ts-mode
-    css-mode scss-mode less-css-mode)
+    css-mode scss-mode less-css-mode json-ts-mode yaml-ts-mode toml-ts-mode
+    bash-ts-mode sh-mode web-mode)
   "Major modes whose files have a language server configured.
 `fate-lsp-mode' takes over diagnostics and Imenu, so it is turned on only
 where a server can answer.")
 
 (defun fate/langserver-enable ()
   "Turn `fate-lsp-mode' on in a buffer that visits a file."
-  (when buffer-file-name (fate-lsp-mode)))
+  (when buffer-file-name
+    (fate-lsp-mode)
+    ;; Names coloured by what the server knows them to be, as in VS Code.
+    (when (fboundp 'fate-lsp-semantic-tokens-mode)
+      (fate-lsp-semantic-tokens-mode))))
 
 ;; The package is called fate-lsp by coincidence: it is not part of this
-;; configuration, and everything named `fate-lsp-' belongs to it.  Its core,
-;; a program, is downloaded the first time the mode starts
-;; (M-x fate-lsp-download-server).
+;; configuration, and everything named `fate-lsp-' belongs to it.
 (use-package fate-lsp-mode
-  :vc (:url "https://github.com/braineo/fate-lsp")
+  ;; The working copy, with the core built there by `cargo build --release'.
+  :ensure nil
+  :load-path "~/Develop/fate-lsp"
   :commands (fate-lsp-mode)
   :init
   (dolist (mode fate/langserver-modes)
@@ -56,7 +61,7 @@ where a server can answer.")
   (fate-lsp-config-file (expand-file-name "langserver/fate-lsp.toml" fate-directory))
   :bind
   (:map fate-lsp-mode-map
-    ([remap view-hello-file] . eldoc-doc-buffer))
+    ([remap view-hello-file] . fate-lsp-hover))
   :init
   (with-eval-after-load 'transient
     (transient-define-prefix lsp-transient ()
@@ -71,9 +76,11 @@ where a server can answer.")
         ("i" "Implementation" fate-lsp-find-implementation)
         ("t" "Type definition" fate-lsp-find-type-definition)
         ("D" "Definition" xref-find-definitions)
-        ("R" "References" xref-find-references)]
+        ("R" "References" xref-find-references)
+        ("<" "Callers" fate-lsp-incoming-calls)
+        (">" "Callees" fate-lsp-outgoing-calls)]
        ["Debug"
-        ("o" "Documentation" eldoc-doc-buffer)
+        ("o" "Documentation" fate-lsp-hover)
         ("d" "Diagnostic" flycheck-list-errors)
         ("s" "Servers" fate-lsp-describe)
         ("M-r" "Restart" fate-lsp-restart)]])))

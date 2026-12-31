@@ -1,0 +1,5 @@
+;; Snippets for Tempel, by major mode.  -*- mode: lisp-data -*-
+
+typescript-ts-mode tsx-ts-mode typescript-mode
+
+(esignore "// eslint-disable-next-line" n> "// @ts-ignore")
