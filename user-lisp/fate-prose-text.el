@@ -219,6 +219,16 @@ where in it there is syntax that is not prose."
                    'paragraph)
                  (fate-prose--org-syntax element))))))))
 
+(defun fate-prose--blanked (beg end syntax)
+  "Return the text between BEG and END with a space for each character of SYNTAX.
+SYNTAX is a list of (START . STOP).  The offsets of the rest are kept."
+  ;; In a vector: a string takes no other character for a non-ASCII one.
+  (let ((chars (string-to-vector (buffer-substring-no-properties beg end))))
+    (pcase-dolist (`(,sbeg . ,send) syntax)
+      (cl-loop for i from (max sbeg beg) below (min send end)
+               do (aset chars (- i beg) ?\s)))
+    (concat chars)))
+
 (defun fate-prose--pieces ()
   "Return (BEG END KIND SYNTAX) for each piece of prose in the buffer.
 A paragraph, table cell, list item, heading or title is one; KIND says
@@ -228,11 +238,7 @@ syntax that is not prose."
    for (beg end kind syntax) in (if (derived-mode-p 'org-mode)
                                     (fate-prose--org-ranges)
                                   (fate-prose--markdown-ranges))
-   for prose = (let ((prose (buffer-substring-no-properties beg end)))
-                 (pcase-dolist (`(,sbeg . ,send) syntax)
-                   (dotimes (i (- (min send end) (max sbeg beg)))
-                     (aset prose (+ i (- (max sbeg beg) beg)) ?\s)))
-                 prose)
+   for prose = (fate-prose--blanked beg end syntax)
    for tokens = (fate-prose--tokens prose)
    ;; a word or two is a label, not a sentence, and code or math
    ;; alone is not prose; a title of two words can still be wrong

@@ -180,11 +180,8 @@ Syntax in it is blanked out, which keeps the offsets."
     (widen)
     (vconcat
      (cl-loop for (beg end _kind syntax) in (fate-prose--pieces)
-              for text = (buffer-substring-no-properties beg end)
-              do (pcase-dolist (`(,sbeg . ,send) syntax)
-                   (cl-loop for i from (max sbeg beg) below (min send end)
-                            do (aset text (- i beg) ?\s)))
-              collect (list :start beg :text text)))))
+              collect (list :start beg
+                            :text (fate-prose--blanked beg end syntax))))))
 
 (defun fate-prose-ns--start (checker callback)
   "Check the buffer for CHECKER, reporting through CALLBACK."

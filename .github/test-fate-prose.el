@@ -153,6 +153,15 @@ https://y.org, as noted[^1] in <kbd>C-x</kbd>.
 
 ;;;; Org
 
+(ert-deftest fpr-test-blanks-non-ascii ()
+  "Syntax that is not ASCII is blanked out, and the rest stays in place."
+  (with-temp-buffer
+    (insert "Press =é…= for café.")
+    (should (equal (fate-prose--blanked (point-min) (point-max) '((7 . 11)))
+                   "Press      for café.")))
+  (should (equal (caar (fpr-test--pieces "Press the =é= key to go on with it.\n" t))
+                 'paragraph)))
+
 (ert-deftest fpr-test-org-kinds ()
   (should (equal (mapcar (lambda (piece) (list (nth 0 piece) (nth 1 piece)))
                          (fpr-test--pieces "\
