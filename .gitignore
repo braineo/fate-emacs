@@ -59,7 +59,7 @@ eclipse.jdt.ls
 .lsp-python
 mspyls/
 
-# lsp-bridge related
+# python
 .venv
 
 # package specific
