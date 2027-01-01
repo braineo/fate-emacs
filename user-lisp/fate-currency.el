@@ -12,8 +12,10 @@
 ;; mouse click move a cursor along the line to read a single point.
 ;; `+'/`-' add/remove currencies and save the list to `custom-file'.
 ;;
-;; Rates come from Yahoo Finance's chart endpoint (unofficial, no API key),
-;; fetched asynchronously with `plz' and cached per symbol and range.
+;; Rates come from the sources in `fate-currency-sources', tried in order
+;; until one answers; `s' chooses the first.  None needs an API key.  Each
+;; has an adapter in `fate-currency--adapters' that turns its replies into
+;; the same points.  They are fetched asynchronously with `plz' and cached.
 ;; Currency names come from Yahoo's currency list, cached on disk for 30 days.
 
 ;;; Code:
@@ -33,14 +35,24 @@ Edited by `fate/currency-add' and `fate/currency-remove'."
   :type '(repeat string)
   :group 'fate)
 
+(defcustom fate-currency-sources '(yahoo sina wise frankfurter)
+  "Where rates come from: each source is asked when those before it fail.
+`fate/currency-choose-source' moves one to the front."
+  :type '(repeat (choice (const :tag "Yahoo Finance" yahoo)
+                         (const :tag "Sina Finance" sina)
+                         (const :tag "Wise" wise)
+                         (const :tag "Frankfurter (ECB, daily)" frankfurter)))
+  :group 'fate)
+
 (defconst fate-currency--ranges
-  ;; (LABEL YAHOO-RANGE INTERVAL AXIS-FORMAT CURSOR-FORMAT TTL-SECONDS)
-  '(("1d" "1d"  "5m"  "%H:%M"   "%F %H:%M" 300)
-    ("5d" "5d"  "15m" "%a %d"   "%F %H:%M" 300)
-    ("1m" "1mo" "1h"  "%b %d"   "%F %H:%M" 3600)
-    ("1y" "1y"  "1d"  "%b %Y"   "%F"       3600)
-    ("5y" "5y"  "1wk" "%Y"      "%F"       3600))
-  "Chart ranges and how each is fetched and labelled.")
+  ;; (LABEL DAYS MINUTES AXIS-FORMAT CURSOR-FORMAT TTL-SECONDS)
+  '(("1d" 1    5   "%H:%M" "%F %H:%M" 300)
+    ("5d" 7    15  "%a %d" "%F %H:%M" 300)
+    ("1m" 31   60  "%b %d" "%F %H:%M" 3600)
+    ("1y" 366  nil "%b %Y" "%F"       3600)
+    ("5y" 1827 nil "%Y"    "%F"       3600))
+  "Chart ranges and how each is fetched and labelled.
+MINUTES is the time between points; nil means a day.")
 
 ;;; Faces
 
@@ -76,8 +88,11 @@ Edited by `fate/currency-add' and `fate/currency-remove'."
   "Geometry of the drawn chart: (LEFT PLOT-WIDTH N WIDTH HEIGHT).")
 
 (defvar fate-currency--cache (make-hash-table :test #'equal)
-  "Map \"SYMBOL/RANGE\" to (FETCH-TIME . DATA).
-DATA is a plist (:price P :points [(TIME . CLOSE) ...]) or the symbol `error'.")
+  "Map (SOURCE FROM TO RANGE) to (FETCH-TIME . DATA).
+SOURCE is the one asked first.
+DATA is the symbol `error' or a plist
+ (:source S :price P :points [(TIME . CLOSE) ...])
+where S is the source that answered.")
 
 (defvar fate-currency--pending (make-hash-table :test #'equal)
   "Keys of `fate-currency--cache' with a fetch in flight.")
@@ -93,21 +108,164 @@ DATA is a plist (:price P :points [(TIME . CLOSE) ...]) or the symbol `error'.")
   (expand-file-name "currencies.eld" fate-cache-directory)
   "File caching Yahoo's currency list between sessions.")
 
+;;; Sources
+
+;; An adapter has two functions.  URLS gets FROM, TO and an entry of
+;; `fate-currency--ranges', and returns the URLs to try in turn.  PARSE gets
+;; FROM and TO with a reply in the current buffer, and returns its points as
+;; a list of (TIME . CLOSE), oldest first.  It may return none, or signal.
+(defconst fate-currency--adapters
+  '((yahoo :label "Yahoo Finance"
+           :urls fate/currency--yahoo-urls :parse fate/currency--yahoo-parse)
+    (sina :label "Sina Finance"
+          :urls fate/currency--sina-urls :parse fate/currency--sina-parse
+          :headers (("Referer" . "https://finance.sina.com.cn/")))
+    (wise :label "Wise"
+          :urls fate/currency--wise-urls :parse fate/currency--wise-parse)
+    (frankfurter :label "Frankfurter (ECB, daily)"
+                 :urls fate/currency--frankfurter-urls
+                 :parse fate/currency--frankfurter-parse))
+  "Map the name of each source to its adapter.")
+
+(defun fate/currency--adapter-get (source prop)
+  "Return PROP of the adapter of SOURCE."
+  (plist-get (alist-get source fate-currency--adapters) prop))
+
+(defun fate/currency--day-time (day)
+  "Return the time DAY, as \"2026-12-31\", starts here."
+  (float-time (date-to-time (concat day " 00:00:00"))))
+
+(defun fate/currency--yahoo-urls (from to spec)
+  "Return the URLs of FROM in TO for SPEC at Yahoo."
+  (pcase-let ((`(,label ,_ ,minutes . ,_) spec))
+    (list (format "https://query1.finance.yahoo.com/v8/finance/chart/%s%s=X?range=%s&interval=%s"
+                  from to (if (equal label "1m") "1mo" label)
+                  (if minutes (format "%dm" minutes) "1d")))))
+
+(defun fate/currency--yahoo-parse (_from _to)
+  "Return the points of Yahoo's reply."
+  (let* ((json (json-parse-buffer :object-type 'alist :null-object nil))
+         (result (aref (let-alist json .chart.result) 0)))
+    (let-alist result
+      (seq-filter #'cdr (seq-mapn #'cons .timestamp
+                                  (alist-get 'close (aref .indicators.quote 0)))))))
+
+(defun fate/currency--sina-urls (from to spec)
+  "Return the URLs of FROM in TO for SPEC at Sina.
+Days are the second try for minutes, which rare currencies lack."
+  (pcase-let* ((`(,_ ,days ,minutes . ,_) spec)
+               (base "https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/v=/NewForexService.")
+               (symbol (downcase (concat from to)))
+               (daily (format "%sgetDayKLine?symbol=fx_s%s" base symbol)))
+    (if minutes
+        (list (format "%sgetMinKline?symbol=fx_s%s&scale=%d&datalen=%d"
+                      base symbol minutes (/ (* days 1440) minutes))
+              daily)
+      (list daily))))
+
+(defun fate/currency--sina-parse (_from _to)
+  "Return the points of Sina's reply."
+  (let (points)
+    (goto-char (point-min))
+    ;; Minutes are {"d":"2027-01-01 02:40:00",...,"c":"6.6650"}, in China's
+    ;; time; days are "2026-12-31,OPEN,LOW,HIGH,CLOSE,|".
+    (while (re-search-forward
+            (rx (group (= 4 digit) "-" (= 2 digit) "-" (= 2 digit))
+                (or (seq (group " " (= 2 digit) ":" (= 2 digit) ":" (= 2 digit))
+                         "\"" (* (not (any "}"))) "\"c\":" (opt "\"")
+                         (group (+ (any "0-9."))))
+                    (seq (= 3 "," (+ (any "0-9."))) ","
+                         (group (+ (any "0-9."))))))
+            nil t)
+      (let* ((day (match-string 1))
+             (clock (match-string 2))
+             (close (string-to-number (or (match-string 3) (match-string 4)))))
+        (when (> close 0)
+          (push (cons (if clock
+                          (float-time (date-to-time (concat day clock " +0800")))
+                        (fate/currency--day-time day))
+                      close)
+                points))))
+    (nreverse points)))
+
+(defun fate/currency--wise-urls (from to spec)
+  "Return the URLs of FROM in TO for SPEC at Wise.
+It has a point an hour for up to a week, and a point a day beyond.
+It refuses a year or more counted in days."
+  (let* ((days (nth 1 spec))
+         (years (/ days 365)))
+    (list (format "https://wise.com/rates/history+live?source=%s&target=%s&length=%d&unit=%s&resolution=%s"
+                  from to (if (> years 0) years days) (if (> years 0) "year" "day")
+                  (if (<= days 7) "hourly" "daily")))))
+
+(defun fate/currency--wise-parse (_from _to)
+  "Return the points of Wise's reply."
+  (mapcar (lambda (p) (let-alist p (cons (/ .time 1000.0) .value)))
+          (json-parse-buffer :object-type 'alist)))
+
+(defun fate/currency--frankfurter-urls (from to spec)
+  "Return the URLs of FROM in TO for SPEC at Frankfurter.
+A week more than SPEC asks for, as there are no rates on holidays."
+  (list (format "https://api.frankfurter.dev/v1/%s..?base=%s&symbols=%s"
+                (format-time-string "%F" (time-subtract nil (days-to-time (+ 7 (nth 1 spec)))))
+                from to)))
+
+(defun fate/currency--frankfurter-parse (_from to)
+  "Return the points of Frankfurter's reply, of a rate in TO."
+  (mapcar (pcase-lambda (`(,day . ,rates))
+            (cons (fate/currency--day-time (symbol-name day))
+                  (alist-get (intern to) rates)))
+          (alist-get 'rates (json-parse-buffer :object-type 'alist))))
+
 ;;; Fetching
 
-(defun fate/currency--parse (json)
-  "Extract price and (TIME . CLOSE) points from a Yahoo chart JSON alist."
-  (condition-case nil
-      (let* ((result (aref (alist-get 'result (alist-get 'chart json)) 0))
-             (times (alist-get 'timestamp result))
-             (closes (alist-get 'close (aref (alist-get 'quote (alist-get 'indicators result)) 0)))
-             points)
-        (dotimes (i (length times))
-          (when-let* ((c (aref closes i)))
-            (push (cons (aref times i) c) points)))
-        (list :price (alist-get 'regularMarketPrice (alist-get 'meta result))
-              :points (vconcat (nreverse points))))
-    (error 'error)))
+(defun fate/currency--ask-pair (from to)
+  "Return the (FROM TO) to ask sources for; rates in USD are asked as USDxxx.
+They are turned around afterwards: sources round CNYUSD to 0.1500."
+  (if (equal to "USD") (list to from) (list from to)))
+
+(defun fate/currency--data (source points days)
+  "Return the data to cache for POINTS from SOURCE, cut to their last DAYS days.
+Return nil if there are none, or if they ended over ten days ago: what
+Sina has by the minute for rare currencies is old, and wrong."
+  (when-let* ((end (car (last points)))
+              ((> (car end) (- (float-time) (* 10 86400)))))
+    (list :source source :price (cdr end)
+          :points (vconcat (seq-drop-while
+                            (lambda (p) (< (car p) (- (car end) (* days 86400))))
+                            points)))))
+
+(defun fate/currency--fetch (key tries)
+  "Fetch the data of KEY, as in `fate-currency--cache', and store it.
+TRIES is a list of (SOURCE . URL), each used if those before it fail."
+  (pcase-let ((`((,source . ,url) . ,rest) tries)
+              (`(,_ ,from ,to ,range) key))
+    (if (null source)
+        (fate/currency--store key 'error)
+      (plz 'get url
+        :headers (cons '("User-Agent" . "Mozilla/5.0")
+                       (fate/currency--adapter-get source :headers))
+        :as (lambda ()
+              (ignore-errors
+                (fate/currency--data
+                 source
+                 (let* ((pair (fate/currency--ask-pair from to))
+                        (points (apply (fate/currency--adapter-get source :parse) pair)))
+                   (if (equal pair (list from to)) points
+                     (mapcar (lambda (p) (cons (car p) (/ 1.0 (cdr p)))) points)))
+                 (nth 1 (assoc range fate-currency--ranges)))))
+        :then (lambda (data)
+                (if data (fate/currency--store key data)
+                  (fate/currency--fetch key rest)))
+        :else (lambda (_) (fate/currency--fetch key rest))))))
+
+(defun fate/currency--tries (from to spec)
+  "Return the (SOURCE . URL) list to fetch FROM in TO for SPEC."
+  (mapcan (lambda (source)
+            (when-let* ((urls (fate/currency--adapter-get source :urls)))
+              (mapcar (lambda (url) (cons source url))
+                      (apply urls (append (fate/currency--ask-pair from to) (list spec))))))
+          fate-currency-sources))
 
 (defun fate/currency--store (key data)
   "Cache DATA under KEY and redraw the converter."
@@ -120,29 +278,24 @@ DATA is a plist (:price P :points [(TIME . CLOSE) ...]) or the symbol `error'.")
   (when-let* ((buf (get-buffer "*currency*")))
     (with-current-buffer buf (fate/currency--render))))
 
-(defun fate/currency--get (symbol range)
-  "Return cached data for Yahoo SYMBOL over RANGE (a label like \"1m\").
+(defun fate/currency--get (from to range)
+  "Return cached data for the rate of FROM in TO over RANGE (a label like \"1m\").
 Missing or stale data starts an async fetch that redraws on arrival.
 Returns nil while nothing is cached yet, else a plist or `error'."
   (let* ((spec (assoc range fate-currency--ranges))
-         (key (concat symbol "/" range))
+         (key (list (car fate-currency-sources) from to range))
          (hit (gethash key fate-currency--cache)))
     (when (and (or (null hit) (> (float-time (time-since (car hit))) (nth 5 spec)))
                (not (gethash key fate-currency--pending)))
       (puthash key t fate-currency--pending)
-      (plz 'get (format "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=%s&interval=%s"
-                        symbol (nth 1 spec) (nth 2 spec))
-        :headers '(("User-Agent" . "Mozilla/5.0"))
-        :as (lambda () (json-parse-buffer :object-type 'alist :null-object nil))
-        :then (lambda (json) (fate/currency--store key (fate/currency--parse json)))
-        :else (lambda (_) (fate/currency--store key 'error))))
+      (fate/currency--fetch key (fate/currency--tries from to spec)))
     (cdr hit)))
 
 (defun fate/currency--per-usd (code)
   "Units of CODE per US dollar: a number, nil while loading, or `error'."
   (if (equal code "USD")
       1.0
-    (let ((data (fate/currency--get (format "USD%s=X" code) "1d")))
+    (let ((data (fate/currency--get "USD" code "1d")))
       (if (consp data) (plist-get data :price) data))))
 
 (defun fate/currency--parse-names (json)
@@ -334,13 +487,16 @@ Also records the plot geometry in `fate-currency--chart'."
 (defun fate/currency--insert-chart (base target win)
   "Insert the chart of BASE→TARGET sized to WIN (which may be nil)."
   (let* ((spec (assoc fate-currency--range fate-currency--ranges))
-         (data (fate/currency--get (concat base target "=X") fate-currency--range))
+         (data (fate/currency--get base target fate-currency--range))
          (points (and (consp data) (plist-get data :points))))
     (insert " " (propertize (format "%s → %s" base target) 'face 'fate-currency-title) "   ")
     (dolist (r fate-currency--ranges)
       (insert (propertize (format " %s " (car r)) 'face
                           (if (equal (car r) fate-currency--range)
                               'fate-currency-base 'fate-currency-hint))))
+    (when (consp data)
+      (insert (propertize (concat "   " (fate/currency--adapter-get (plist-get data :source) :label))
+                          'face 'fate-currency-hint)))
     (insert "\n\n")
     (cond
      ((eq data 'error) (insert (propertize "  No data for this pair.\n" 'face 'error)))
@@ -426,7 +582,7 @@ Also records the plot geometry in `fate-currency--chart'."
         (fate/currency--insert-chart base target win)))
     (insert (propertize
              (concat "\n  0-9: base amount   RET: set base   n/p: row   TAB: range\n"
-                     "  ←/→: scrub   +/-: add/remove   w: copy   g: refresh   q: quit\n")
+                     "  ←/→: scrub   +/-: add/remove   w: copy   s: source   g: refresh   q: quit\n")
              'face 'fate-currency-hint))
     (goto-char (point-min))
     (forward-line (1- line))
@@ -573,6 +729,19 @@ Works from any row; the base currency stays the same."
     (customize-save-variable 'fate-currency-list (remove code fate-currency-list))
     (fate/currency--render)))
 
+(defun fate/currency-choose-source (source)
+  "Ask SOURCE for rates first, and save that.  The others stay as fallbacks."
+  (interactive
+   (let ((labels (mapcar (lambda (a) (cons (plist-get (cdr a) :label) (car a)))
+                         fate-currency--adapters)))
+     (list (cdr (assoc (completing-read "Rates from: " labels nil t nil nil
+                                        (fate/currency--adapter-get (car fate-currency-sources)
+                                                                    :label))
+                       labels)))))
+  (customize-save-variable 'fate-currency-sources
+                           (cons source (remq source fate-currency-sources)))
+  (fate/currency--redraw))
+
 (defun fate/currency-copy ()
   "Copy the conversion for the row at point, or every row on the base row."
   (interactive)
@@ -618,6 +787,7 @@ Works from any row; the base currency stays the same."
   "+"         #'fate/currency-add
   "-"         #'fate/currency-remove
   "w"         #'fate/currency-copy
+  "s"         #'fate/currency-choose-source
   "g"         #'fate/currency-refresh
   "q"         #'quit-window)
 
