@@ -9,7 +9,7 @@
                                           (or load-file-name buffer-file-name))))
 
 (fate-themes-define fate-ink dark
-  "A dark theme just off black, legible at 7:1 (WCAG AAA) throughout."
+  "A dark theme just off black, with code legible at 7:1 (WCAG AAA)."
   (bg-main     "#0c0e13")
   (bg-dim      "#07090d")
   (bg-hl-line  "#171a1e")
@@ -19,6 +19,6 @@
   (bg-region   "#272e3b")
   (border      "#33353b")
   (fg-main     "#f4f5f8")
-  (fg-quiet    "#a5acb7"))
+  (fg-quiet    "#828993"))
 
 ;;; fate-ink-theme.el ends here
