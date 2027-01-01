@@ -55,6 +55,7 @@
 (declare-function codediff--load "codediff-core" ())
 (declare-function pele-render-async "ext:pele")
 (declare-function markdown-ts-mode "markdown-ts-mode")
+(declare-function magit-ediff-compare "magit-ediff" (revA revB fileA fileB))
 (defvar markdown-ts-hide-markup)
 
 (defcustom fate/review-github-image-repo nil
@@ -3142,6 +3143,7 @@ See URL `https://support.claude.com/en/articles/14729294'."
   "press RET in Claude to send it")
 
 (declare-function claude-code-ide--resolve-session "ext:claude-code-ide")
+(declare-function claude-code-ide "ext:claude-code-ide" ())
 (declare-function claude-code-ide-send-prompt "ext:claude-code-ide")
 (declare-function claude-code-ide-mcp-session-client "ext:claude-code-ide-mcp")
 

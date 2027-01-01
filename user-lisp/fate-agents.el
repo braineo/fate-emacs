@@ -56,6 +56,9 @@
 
 (declare-function magit-status-setup-buffer "magit-status")
 
+;; In C, and only in an Emacs built with D-Bus.
+(declare-function dbus-get-unique-name "dbusbind.c" (bus))
+
 (declare-function nerd-icons-mdicon "nerd-icons" (icon-name &rest args))
 
 (defgroup fate-agents nil
