@@ -39,6 +39,13 @@ diagnosticMode = "openFilesOnly"
 inlayHints = { variableTypes = true, callArgumentNames = true }
 completions = { autoImport = true }
 
+# Answers only in a project with a GraphQL config, which names the schema.
+[server.graphql]
+command = "graphql-lsp"
+args = ["server", "--method=stream"]
+roots = [".graphqlrc", ".graphqlrc.json", ".graphqlrc.yaml", ".graphqlrc.yml", ".graphqlrc.js", ".graphqlrc.ts", "graphql.config.json", "graphql.config.yaml", "graphql.config.yml", "graphql.config.js", "graphql.config.ts"]
+requires-root = true
+
 [server.tsc]
 command = "tsc"
 args = ["--lsp", "-stdio"]
@@ -64,3 +71,19 @@ servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
 name = "typescriptreact"
 extensions = ["tsx"]
 servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
+
+# TypeScript 7 has no tsserver for typescript-language-server to run.
+[[language]]
+name = "javascript"
+extensions = ["js", "mjs", "cjs"]
+servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
+
+[[language]]
+name = "javascriptreact"
+extensions = ["jsx"]
+servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
+
+[[language]]
+name = "graphql"
+extensions = ["graphql", "gql"]
+servers = ["graphql"]

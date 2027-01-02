@@ -30,7 +30,7 @@
 (defconst fate/js-tools
    '("prettier"
      "vscode-langservers-extracted"
-     "@typescript/native-preview")
+     "typescript")
     "Web development tools.")
 
 (fate/create-install-tools!

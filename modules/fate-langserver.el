@@ -34,7 +34,7 @@
   '(rust-ts-mode rust-mode python-ts-mode python-mode c-ts-mode c++-ts-mode
     go-ts-mode go-mode typescript-ts-mode tsx-ts-mode js-ts-mode css-ts-mode
     css-mode scss-mode less-css-mode json-ts-mode yaml-ts-mode toml-ts-mode
-    bash-ts-mode sh-mode web-mode)
+    bash-ts-mode sh-mode web-mode graphql-ts-mode)
   "Major modes whose files have a language server configured.
 `fate-lsp-mode' takes over diagnostics and Imenu, so it is turned on only
 where a server can answer.")
@@ -50,9 +50,7 @@ where a server can answer.")
 ;; The package is called fate-lsp by coincidence: it is not part of this
 ;; configuration, and everything named `fate-lsp-' belongs to it.
 (use-package fate-lsp-mode
-  ;; The working copy, with the core built there by `cargo build --release'.
-  :ensure nil
-  :load-path "~/Develop/fate-lsp"
+  :vc (:url "https://github.com/braineo/fate-lsp")
   :commands (fate-lsp-mode fate-lsp-menu)
   :init
   (dolist (mode fate/langserver-modes)

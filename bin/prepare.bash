@@ -11,7 +11,7 @@ if command -v npm >/dev/null 2>&1; then
     echo "Configure npm to install to ~/.local"
     npm config set prefix "$HOME/.local/"
     echo "installing language servers"
-    npm install -g prettier @typescript/native-preview vscode-langservers-extracted bash-language-server yaml-language-server graphql-language-service-cli
+    npm install -g prettier typescript vscode-langservers-extracted bash-language-server yaml-language-server graphql-language-service-cli
 fi
 
 if command -v go >/dev/null 2>&1; then
@@ -19,8 +19,8 @@ if command -v go >/dev/null 2>&1; then
 fi
 
 if command -v apt >/dev/null 2>&1; then
-    echo "install packages for jinx and python"
-    sudo apt install libenchant-2-dev pkg-config python3-venv pipx pandoc fonts-jetbrains-mono
+    echo "install packages for jinx and org export, and a font"
+    sudo apt install libenchant-2-dev pkg-config pandoc fonts-jetbrains-mono
 fi
 
 echo "install packages for python"
