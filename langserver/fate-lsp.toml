@@ -10,15 +10,6 @@ root = "outermost"
 vscode-extension = "rust-lang.rust-analyzer"
 command = "rust-analyzer"
 
-# rust-analyzer reads its options at start and asks for them again later
-# under "rust-analyzer": the same values twice.
-[server.rust-analyzer.initialization-options]
-check = { command = "clippy" }
-cargo = { features = "all", buildScripts = { enable = true } }
-completion = { addCallParenthesis = true, addCallArgumentSnippets = false, postfix = { enable = false }, autoimport = { enable = true } }
-procMacro = { enable = true }
-lens = { enable = false }
-
 [server.rust-analyzer.settings.rust-analyzer]
 check = { command = "clippy" }
 cargo = { features = "all", buildScripts = { enable = true } }
@@ -43,7 +34,19 @@ completions = { autoImport = true }
 [server.graphql]
 command = "graphql-lsp"
 args = ["server", "--method=stream"]
-roots = [".graphqlrc", ".graphqlrc.json", ".graphqlrc.yaml", ".graphqlrc.yml", ".graphqlrc.js", ".graphqlrc.ts", "graphql.config.json", "graphql.config.yaml", "graphql.config.yml", "graphql.config.js", "graphql.config.ts"]
+roots = [
+  ".graphqlrc",
+  ".graphqlrc.json",
+  ".graphqlrc.yaml",
+  ".graphqlrc.yml",
+  ".graphqlrc.js",
+  ".graphqlrc.ts",
+  "graphql.config.json",
+  "graphql.config.yaml",
+  "graphql.config.yml",
+  "graphql.config.js",
+  "graphql.config.ts",
+]
 requires-root = true
 
 [server.tsc]
