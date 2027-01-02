@@ -9,37 +9,7 @@ completion = { addCallParenthesis = true, addCallArgumentSnippets = false, postf
 procMacro = { enable = true }
 lens = { enable = false }
 
-# The ty of the project, where it has one.
-[server.ty]
-command = "uv"
-args = ["run", "ty", "server"]
-
-[server.ty.settings.ty]
-diagnosticMode = "openFilesOnly"
-inlayHints = { variableTypes = true, callArgumentNames = true }
-completions = { autoImport = true }
-
 [server.tsc.initialization-options.preferences]
 includeCompletionsForModuleExports = true
 importModuleSpecifierPreference = "relative"
 autoImportSpecifierExcludeRegexes = ["^@mui/[^/]+$", "^@babylonjs/[^/]+$"]
-
-[[language]]
-name = "python"
-servers = ["ty", "ruff"]
-
-[[language]]
-name = "typescript"
-servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
-
-[[language]]
-name = "typescriptreact"
-servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
-
-[[language]]
-name = "javascript"
-servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
-
-[[language]]
-name = "javascriptreact"
-servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
