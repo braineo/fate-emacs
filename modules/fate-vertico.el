@@ -149,7 +149,7 @@
   (with-eval-after-load 'xref
     ;; Lists (references) in a panel like the search; a choice of
     ;; definitions in the minibuffer.
-    (setq xref-show-xrefs-function #'fate/rg-show-xrefs
+    (setq xref-show-xrefs-function #'fate/refs-show-xrefs
           xref-show-definitions-function #'consult-xref)
     ;; M-? takes the symbol at point without asking, as M-. does; with no
     ;; symbol there, or with C-u, it still asks.

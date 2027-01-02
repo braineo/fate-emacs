@@ -424,7 +424,7 @@
     ((:underline ,underline-note) codediff-moved)
     ((:background ,bg-hl-line :foreground ,fg-main :extend t) codediff-comment)
     ((:background ,bg-completion :extend t) codediff-comment-range)
-    ((:inherit bold :foreground ,fg-main) codediff-comment-author fate-rg-file
+    ((:inherit bold :foreground ,fg-main) codediff-comment-author fate-panel-file
      fate-worldtime-title fate-currency-title fate-currency-amount)
     ((:background ,bg-hl-line) magit-section-highlight)
     ((:background ,bg-hl-line :foreground ,fg-dim) magit-diff-hunk-heading
@@ -437,10 +437,10 @@
     ((:foreground ,blue-cooler) fate-review-news)
     ((:inherit fate-chip) fate-portfolio-tab fate-rg-toggle-on fate-worldtime-selected
      fate-currency-base)
-    ((:background ,bg-search-static :foreground ,fg-main) fate-rg-match)
+    ((:background ,bg-search-static :foreground ,fg-main) fate-panel-match)
     ((:background ,bg-removed-refine :foreground ,fg-main :strike-through t)
-     fate-rg-removed)
-    ((:background ,bg-added-refine :foreground ,fg-main) fate-rg-added)
+     fate-panel-removed)
+    ((:background ,bg-added-refine :foreground ,fg-main) fate-panel-added)
     ((:inherit bold :foreground ,blue-cooler) fate-worldtime-home
      fate-worldtime-day-boundary)
     ((:foreground ,fg-main) fate-worldtime-label fate-worldtime-time)

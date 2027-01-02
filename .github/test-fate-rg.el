@@ -10,7 +10,10 @@
 (add-to-list 'load-path (expand-file-name "../user-lisp" (file-name-directory
                                                          (or load-file-name buffer-file-name))))
 (defconst frg-test--usable (executable-find "rg"))
-(when frg-test--usable (require 'fate-rg))
+(require 'hl-line)
+(let ((load-prefer-newer t))
+  (require 'fate-refs)
+  (when frg-test--usable (require 'fate-rg)))
 
 (defvar frg-test--dir nil "Temp dir of the running test.")
 
@@ -64,18 +67,18 @@
   (should-not fate-rg--status))
 
 (defun frg-test--replace-all ()
-  (fate/rg--replace fate-rg--results)
+  (fate/rg--replace (fate/rg--results))
   (frg-test--wait))
 
 (defun frg-test--count ()
-  (apply #'+ (mapcar (lambda (f) (length (cdr f))) fate-rg--results)))
+  (apply #'+ (mapcar (lambda (f) (length (cdr f))) (fate/rg--results))))
 
 (defun frg-test--labels ()
   (mapcan (lambda (f)
             (mapcar (lambda (m) (substring-no-properties
-                                 (fate/rg--preview (nth 2 m) (nth 3 m))))
+                                 (fate/panel--preview (nth 2 m) (nth 3 m))))
                     (cdr f)))
-          fate-rg--results))
+          (fate/rg--results)))
 
 (ert-deftest frg-capture-groups ()
   (frg-test--with-files `(("a.txt" . ,(frg-test--enc "foo_bar = 1\n  中文 abc_def\n" 'utf-8)))
@@ -88,10 +91,10 @@
 (ert-deftest frg-empty-replacement-deletes ()
   (frg-test--with-files '(("a.txt" . "keep DEBUG(x) keep\nDEBUG(x) \n"))
     (frg-test--search "DEBUG(x) " :replace "")
-    (let ((m (cadr (car fate-rg--results))))
+    (let ((m (cadr (car (fate/rg--results)))))
       (should (equal (nth 2 (car (nth 3 m))) ""))
-      (should (eq (get-text-property 5 'face (fate/rg--preview (nth 2 m) (nth 3 m)))
-                  'fate-rg-removed)))
+      (should (eq (get-text-property 5 'face (fate/panel--preview (nth 2 m) (nth 3 m)))
+                  'fate-panel-removed)))
     (frg-test--replace-all)
     (should (equal (frg-test--bytes "a.txt") "keep keep\n\n"))))
 
@@ -100,7 +103,7 @@
     (frg-test--search "foo" :replace "bar")
     (fate/rg-replace-off)
     (frg-test--wait)
-    (should-not (nth 2 (car (nth 3 (cadr (car fate-rg--results))))))
+    (should-not (nth 2 (car (nth 3 (cadr (car (fate/rg--results)))))))
     (should-error (fate/rg-replace-all) :type 'user-error)
     ;; Already off: no new search.
     (let ((proc fate-rg--proc))
@@ -118,7 +121,7 @@
 (ert-deftest frg-options ()
   (frg-test--with-files '(("a.txt" . "Foo foo food\n") ("b.el" . "foo\n") ("skip.txt" . "foo\n"))
     (frg-test--search "foo" :case t :include "*.txt, *.el" :exclude "skip*")
-    (should (equal (mapcar (lambda (f) (file-name-nondirectory (car f))) fate-rg--results)
+    (should (equal (mapcar (lambda (f) (file-name-nondirectory (car f))) (fate/rg--results))
                    '("a.txt" "b.el")))
     (frg-test--search "foo" :word t :replace "X" :include "a.txt")
     (should (equal (frg-test--labels) '("FooX fooX food")))))
@@ -210,10 +213,10 @@
       (with-current-buffer fate-rg-buffer
         (goto-char (point-min))
         (search-forward "b.txt")
-        (fate/rg-dismiss)
+        (fate/panel-dismiss)
         (goto-char (point-min))
         (search-forward "foobar 2")
-        (fate/rg-dismiss)))
+        (fate/panel-dismiss)))
     (should (equal (frg-test--labels) '("foobar 1")))
     ;; Refresh (and saves) keep dismissals, replace-all leaves them alone.
     (fate/rg-refresh)
@@ -232,9 +235,9 @@
     (frg-test--search "foo")
     (with-current-buffer fate-rg-buffer
       (goto-char (point-min))
-      (fate/rg-toggle)
+      (fate/panel-toggle)
       (should (equal (get-text-property (point) 'display) "▸"))
-      (fate/rg-toggle)
+      (fate/panel-toggle)
       (should (equal (get-text-property (point) 'display) "▾")))
     (frg-test--search "nothing-matches-this")
     (with-current-buffer fate-rg-buffer
@@ -253,12 +256,12 @@
     (let ((expected nil))
       (dotimes (i 4)
         (frg-test--search "foo" :regexp (cl-oddp i))
-        (let ((files (mapcar #'car fate-rg--results))
+        (let ((files (mapcar #'car (fate/rg--results)))
               (shown (with-current-buffer fate-rg-buffer
                        (let (acc)
                          (goto-char (point-min))
                          (while (not (eobp))
-                           (when (stringp (fate/rg--item)) (push (fate/rg--item) acc))
+                           (when (stringp (fate/panel--item)) (push (fate/panel--item) acc))
                            (forward-line 1))
                          (nreverse acc)))))
           (should (equal shown files))
@@ -272,12 +275,12 @@
       (with-current-buffer fate-rg-buffer
         (goto-char (point-min))
         (search-forward "file150.txt")
-        (fate/rg-next)
+        (fate/panel-next)
         (set-window-point win (point)))
       (fate/rg-refresh)
       (frg-test--wait)
       (with-current-buffer fate-rg-buffer
-        (should (equal (car (get-text-property (window-point win) 'fate-rg-item))
+        (should (equal (car (get-text-property (window-point win) 'fate-panel-item))
                        (expand-file-name "d3/sub/file150.txt" dir)))))))
 
 (ert-deftest frg-current-line-keeps-match-colors ()
@@ -285,17 +288,17 @@
     (frg-test--search "foo" :replace "bar")
     (with-current-buffer fate-rg-buffer
       (goto-char (point-min))
-      (fate/rg-next)
-      (fate/rg--highlight-matches)
+      (fate/panel-next)
+      (fate/panel--highlight-matches)
       ;; Two matches, each struck through and replaced, above hl-line.
-      (should (equal (sort (mapcar (lambda (o) (overlay-get o 'face)) fate-rg--match-overlays))
-                     '(fate-rg-added fate-rg-added fate-rg-removed fate-rg-removed)))
+      (should (equal (sort (mapcar (lambda (o) (overlay-get o 'face)) fate-panel--match-overlays))
+                     '(fate-panel-added fate-panel-added fate-panel-removed fate-panel-removed)))
       (should (cl-every (lambda (o) (> (overlay-get o 'priority) hl-line-overlay-priority))
-                        fate-rg--match-overlays))
+                        fate-panel--match-overlays))
       ;; Moving to the file line drops them.
       (forward-line -1)
-      (fate/rg--highlight-matches)
-      (should-not fate-rg--match-overlays))))
+      (fate/panel--highlight-matches)
+      (should-not fate-panel--match-overlays))))
 
 (ert-deftest frg-panel-defaults ()
   (frg-test--with-files '(("a.txt" . "foo\n"))
@@ -324,22 +327,22 @@
       (with-current-buffer fate-rg-buffer
         (goto-char (point-min))
         (search-forward "foo a")
-        (fate/rg-preview)
+        (fate/panel-preview)
         (should (eq (selected-window) panel))
         (let ((a (find-buffer-visiting (expand-file-name "a.txt" dir))))
-          (should (eq a fate-rg--preview-buffer))
+          (should (eq a fate-panel--preview-buffer))
           (should (= (with-current-buffer a (line-number-at-pos)) 2))
           ;; Previewing another file drops the first preview buffer.
           (goto-char (point-min))
           (search-forward "foo b")
-          (fate/rg-preview)
+          (fate/panel-preview)
           (should-not (buffer-live-p a))))
       ;; RET opens for real: selected, and no longer a throwaway preview.
       (with-current-buffer fate-rg-buffer
-        (fate/rg-open))
+        (fate/panel-open))
       (should-not (eq (selected-window) panel))
       (should (equal (buffer-file-name (window-buffer (selected-window))) (expand-file-name "b.txt" dir)))
-      (should-not fate-rg--preview-buffer))))
+      (should-not fate-panel--preview-buffer))))
 
 (ert-deftest frg-navigation-and-folding ()
   (frg-test--with-files '(("a.txt" . "foo 1\nx\nfoo 2\n") ("b.txt" . "foo b\n"))
@@ -349,20 +352,20 @@
                              (split-string (buffer-substring-no-properties (point-min) (point-max)) "\n" t))
                      '("a.txt 2" "1  foo 1" "3  foo 2" "b.txt 1" "1  foo b")))
       (goto-char (point-min))
-      (fate/rg-next)
-      (should (equal (nth 1 (fate/rg--item)) 1))
-      (fate/rg-next 2)            ; skips the b.txt header
-      (should (equal (fate/rg--item)
-                     (cadr (assoc (expand-file-name "b.txt" dir) fate-rg--results))))
-      (fate/rg-previous)
-      (should (equal (nth 2 (fate/rg--item)) "foo 2\n"))
+      (fate/panel-next)
+      (should (equal (nth 1 (fate/panel--item)) 1))
+      (fate/panel-next 2)            ; skips the b.txt header
+      (should (equal (fate/panel--item)
+                     (cadr (assoc (expand-file-name "b.txt" dir) (fate/rg--results)))))
+      (fate/panel-previous)
+      (should (equal (nth 2 (fate/panel--item)) "foo 2\n"))
       ;; TAB on a match folds its file, n then skips the hidden lines.
-      (fate/rg-toggle)
-      (should (equal (fate/rg--item) (expand-file-name "a.txt" dir)))
-      (fate/rg-next)
-      (should (equal (nth 2 (fate/rg--item)) "foo b\n"))
-      (fate/rg-next)               ; last match: stays put
-      (should (equal (nth 2 (fate/rg--item)) "foo b\n")))))
+      (fate/panel-toggle)
+      (should (equal (fate/panel--item) (expand-file-name "a.txt" dir)))
+      (fate/panel-next)
+      (should (equal (nth 2 (fate/panel--item)) "foo b\n"))
+      (fate/panel-next)               ; last match: stays put
+      (should (equal (nth 2 (fate/panel--item)) "foo b\n")))))
 
 (ert-deftest frg-context-lines ()
   (frg-test--with-files '(("a.txt" . "a\nb\nfoo\nc\nd\ne\n"))
@@ -373,45 +376,75 @@
                              (split-string (buffer-substring-no-properties (point-min) (point-max)) "\n" t))
                      '("a.txt 1" "2  b" "3  fooX" "4  c" "5  d")))
       (goto-char (point-min))
-      (fate/rg-next)
-      (should (equal (nth 1 (fate/rg--item)) 3)))
+      (fate/panel-next)
+      (should (equal (nth 1 (fate/panel--item)) 3)))
     (frg-test--replace-all)
     (should (equal (frg-test--bytes "a.txt") "a\nb\nX\nc\nd\ne\n"))))
 
 (ert-deftest frg-references-beside-a-search ()
   (frg-test--with-files '(("a.txt" . "one foo\n  call(foo_bar, 1)\n") ("sub/b.txt" . "x\n\tfoo_bar here\n"))
     (frg-test--search "foo")
-    (let* ((searched fate-rg--results)
+    (let* ((searched (fate/rg--results))
            (a (expand-file-name "a.txt" dir)) (b (expand-file-name "sub/b.txt" dir))
            ;; As a language server client gives them: the summary trimmed,
            ;; the column counted in the whole line, files in any order.
            (xrefs (list (xref-make "foo_bar here" (xref-make-file-location b 2 1))
                         (xref-make "call(foo_bar, 1)" (xref-make-file-location a 2 7))))
            (default-directory dir)
-           (buf (fate/rg-show-xrefs (lambda () xrefs) nil)))
+           (buf (fate/refs-show-xrefs (lambda () xrefs) nil)))
       (unwind-protect
           (with-current-buffer buf
-            (should (equal (buffer-name) "*fate-rg references*"))
+            (should (equal (buffer-name) "*fate references*"))
             ;; The search is as it was, in its own buffer.
-            (should (eq fate-rg--results (buffer-local-value 'fate-rg--results (current-buffer))))
-            (should (equal (default-value 'fate-rg--results) searched))
+            (should (equal (fate/rg--results) searched))
+            (should-not (equal fate-panel--results searched))
             (should (get-buffer "*fate-rg*"))
             (should (equal (mapcar (lambda (l) (string-trim (replace-regexp-in-string "[^ -~]" "" l)))
                                    (split-string (buffer-substring-no-properties (point-min) (point-max)) "\n" t))
                            '("b.txt  sub 1" "2  foo_bar here" "a.txt 1" "2  call(foo_bar, 1)")))
             ;; The symbol at the place is what is marked, from the line itself.
-            (should (equal (fate/rg--item) (list b 2 "\tfoo_bar here\n" '((1 8 nil)))))
-            (fate/rg-next)
-            (should (equal (nth 3 (fate/rg--item)) '((7 14 nil))))
-            (with-selected-window (fate/rg--goto-match (fate/rg--item))
+            (should (equal (fate/panel--item) (list b 2 "\tfoo_bar here\n" '((1 8 nil)))))
+            (fate/panel-next)
+            (should (equal (nth 3 (fate/panel--item)) '((7 14 nil))))
+            (with-selected-window (fate/panel--goto-match (fate/panel--item))
               (should (equal (buffer-file-name) a))
               (should (looking-at "foo_bar, 1")))
-            ;; Keys of the search say so; the list can be asked for again.
-            (should-error (fate/rg-refs-not-here) :type 'user-error)
+            ;; No keys of the search; the list can be asked for again.
+            (should-not (eq (key-binding "a") 'fate/rg-replace-at-point))
             (setq xrefs (cdr xrefs))
-            (fate/rg-refs-refresh)
-            (should (= (fate/rg--count) 1)))
+            (revert-buffer)
+            (should (= (fate/panel--count) 1)))
         (kill-buffer buf)))))
+
+(ert-deftest frg-search-leaves-references-alone ()
+  "A search writes into its own panel, whichever buffer is current."
+  (frg-test--with-files '(("a.txt" . "foo 1\nbar\n") ("b.txt" . "foo 2\n"))
+    (frg-test--search "bar")
+    (let* ((default-directory dir)
+           (xrefs (list (xref-make "bar" (xref-make-file-location (expand-file-name "a.txt" dir) 2 0))))
+           (refs (fate/refs-show-xrefs (lambda () xrefs) nil))
+           (text (with-current-buffer refs (buffer-string))))
+      (unwind-protect
+          (with-current-buffer refs
+            ;; The references are current while rg prints, and when it is started.
+            (dolist (start (list (lambda () (fate/rg-refresh))
+                                 (lambda () (fate/rg "foo" dir))))
+              (setq fate-rg--keyword "foo")
+              (funcall start)
+              (set-buffer refs)
+              (frg-test--wait)
+              (should (= (frg-test--count) 2))
+              (should (equal (buffer-string) text))
+              (should (= (fate/panel--count) 1))
+              (with-current-buffer fate-rg-buffer
+                (should (derived-mode-p 'fate-rg-mode))
+                (should (string-match-p "foo 2" (buffer-string)))))
+            ;; What is dismissed in one is not in the other.
+            (goto-char (point-min))
+            (fate/panel-dismiss)
+            (should-not fate-panel--results)
+            (should (= (frg-test--count) 2)))
+        (kill-buffer refs)))))
 
 (provide 'test-fate-rg)
 ;;; test-fate-rg.el ends here

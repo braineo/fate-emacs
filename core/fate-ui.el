@@ -189,7 +189,7 @@ Make the fringes as wide as a character, for the text to be in line."
 (add-hook 'window-setup-hook #'fate/fit-bars)
 (add-hook 'enable-theme-functions #'fate/fit-bars)
 
-(dolist (hook '(fate-rg-mode-hook fate-lsp-calls-mode-hook fate-portfolio-view-mode-hook
+(dolist (hook '(fate-panel-mode-hook fate-lsp-calls-mode-hook fate-portfolio-view-mode-hook
                 fate-worldtime-mode-hook fate-currency-mode-hook
                 help-mode-hook
                 helpful-mode-hook compilation-mode-hook
