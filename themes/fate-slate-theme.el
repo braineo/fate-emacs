@@ -9,17 +9,17 @@
                                           (or load-file-name buffer-file-name))))
 
 (fate-themes-define fate-slate dark
-  "A soft theme of dark slate, legible at 7:1 (WCAG AAA) throughout."
+  "A soft theme of dark slate, with code legible at 7:1 (WCAG AAA)."
   (bg-main     "#1a1e25")
   (bg-dim      "#14171e")
   (bg-hl-line  "#23272d")
   (bg-inactive "#23272d")
   (bg-active   "#2b2f36")
   (bg-bar      "#282e38")
-  (bg-region   "#262e3d")
+  (bg-region   "#21325a")
   (border      "#3c4047")
   (fg-main     "#e8ebf1")
-  (fg-quiet    "#bac1cc")
+  (fg-quiet    "#9097a2")
   (bg-added-faint   "#122519")
   (bg-removed-faint "#331516"))
 
