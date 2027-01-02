@@ -1,14 +1,6 @@
-# Servers and languages for fate-lsp, on top of its built-in definitions
-# (languages.toml in the fate-lsp repository). A server or language here
-# replaces the built-in one of the same name whole. Settings that belong to a project go in
-# its .vscode/settings.json.
-
-[server.rust-analyzer]
-adapter = "rust-analyzer"
-roots = ["Cargo.toml"]
-root = "outermost"
-vscode-extension = "rust-lang.rust-analyzer"
-command = "rust-analyzer"
+# My choices for fate-lsp, merged into its built-in servers and languages
+# (languages.toml in the fate-lsp repository): only what differs is here.
+# Settings that belong to a project go in its .vscode/settings.json.
 
 [server.rust-analyzer.settings.rust-analyzer]
 check = { command = "clippy" }
@@ -17,43 +9,15 @@ completion = { addCallParenthesis = true, addCallArgumentSnippets = false, postf
 procMacro = { enable = true }
 lens = { enable = false }
 
+# The ty of the project, where it has one.
 [server.ty]
 command = "uv"
 args = ["run", "ty", "server"]
-roots = ["pyproject.toml", "setup.py"]
-# Given so that the settings below are not sent at start, where ty does not
-# know them; it asks for them afterwards.
-initialization-options = { logLevel = "info" }
 
 [server.ty.settings.ty]
 diagnosticMode = "openFilesOnly"
 inlayHints = { variableTypes = true, callArgumentNames = true }
 completions = { autoImport = true }
-
-# Answers only in a project with a GraphQL config, which names the schema.
-[server.graphql]
-command = "graphql-lsp"
-args = ["server", "--method=stream"]
-roots = [
-  ".graphqlrc",
-  ".graphqlrc.json",
-  ".graphqlrc.yaml",
-  ".graphqlrc.yml",
-  ".graphqlrc.js",
-  ".graphqlrc.ts",
-  "graphql.config.json",
-  "graphql.config.yaml",
-  "graphql.config.yml",
-  "graphql.config.js",
-  "graphql.config.ts",
-]
-requires-root = true
-
-[server.tsc]
-command = "tsc"
-args = ["--lsp", "-stdio"]
-roots = ["package.json"]
-root = "outermost"
 
 [server.tsc.initialization-options.preferences]
 includeCompletionsForModuleExports = true
@@ -62,31 +26,20 @@ autoImportSpecifierExcludeRegexes = ["^@mui/[^/]+$", "^@babylonjs/[^/]+$"]
 
 [[language]]
 name = "python"
-extensions = ["py", "pyi"]
 servers = ["ty", "ruff"]
 
 [[language]]
 name = "typescript"
-extensions = ["ts", "mts", "cts"]
 servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
 
 [[language]]
 name = "typescriptreact"
-extensions = ["tsx"]
 servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
 
-# TypeScript 7 has no tsserver for typescript-language-server to run.
 [[language]]
 name = "javascript"
-extensions = ["js", "mjs", "cjs"]
 servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
 
 [[language]]
 name = "javascriptreact"
-extensions = ["jsx"]
 servers = ["tsc", { name = "eslint", only = ["diagnostics", "code-action"] }]
-
-[[language]]
-name = "graphql"
-extensions = ["graphql", "gql"]
-servers = ["graphql"]

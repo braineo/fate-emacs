@@ -30,31 +30,20 @@
   (require 'transient))
 
 
-(defconst fate/langserver-modes
-  '(rust-ts-mode rust-mode python-ts-mode python-mode c-ts-mode c++-ts-mode
-    go-ts-mode go-mode typescript-ts-mode tsx-ts-mode js-ts-mode css-ts-mode
-    css-mode scss-mode less-css-mode json-ts-mode yaml-ts-mode toml-ts-mode
-    bash-ts-mode sh-mode web-mode graphql-ts-mode)
-  "Major modes whose files have a language server configured.
-`fate-lsp-mode' takes over diagnostics and Imenu, so it is turned on only
-where a server can answer.")
-
-(defun fate/langserver-enable ()
-  "Turn `fate-lsp-mode' on in a buffer that visits a file."
-  (when buffer-file-name
-    (fate-lsp-mode)
-    ;; Names coloured by what the server knows them to be, as in VS Code.
-    (when (fboundp 'fate-lsp-semantic-tokens-mode)
-      (fate-lsp-semantic-tokens-mode))))
+(defun fate/langserver-colour-names ()
+  "Colour names by what the server knows them to be, where fate-lsp is on."
+  (when fate-lsp-mode (fate-lsp-semantic-tokens-mode)))
 
 ;; The package is called fate-lsp by coincidence: it is not part of this
 ;; configuration, and everything named `fate-lsp-' belongs to it.
 (use-package fate-lsp-mode
   :vc (:url "https://github.com/braineo/fate-lsp")
-  :commands (fate-lsp-mode fate-lsp-menu)
-  :init
-  (dolist (mode fate/langserver-modes)
-    (add-hook (intern (format "%s-hook" mode)) #'fate/langserver-enable))
+  :commands fate-lsp-menu
+  :hook
+  ;; On wherever langserver/fate-lsp.toml or fate-lsp itself names a server.
+  (after-init . global-fate-lsp-mode)
+  ;; Names coloured by what the server knows them to be, as in VS Code.
+  (fate-lsp-mode . fate/langserver-colour-names)
   :custom
   (fate-lsp-config-file (expand-file-name "langserver/fate-lsp.toml" fate-directory))
   ;; Imports sorted and the unused ones dropped before each save, where a

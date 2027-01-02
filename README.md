@@ -37,7 +37,7 @@ Besides the third-party packages, the configuration ships its own, in `user-lisp
 | `fate/worldtime`      | Compare time zones side by side                                                                             |
 | `fate-calendar`       | China and Japan public holidays, and China's make-up working days, in the calendar                          |
 
-Code intelligence comes from [fate-lsp](https://github.com/braineo/fate-lsp), set up in `modules/fate-langserver.el`. It is loaded from a working copy in `~/Develop/fate-lsp`; run `cargo build --release` there first, and again after each update, to build its core. Servers and languages beyond its built-in ones are in `langserver/fate-lsp.toml`.
+Code intelligence comes from [fate-lsp](https://github.com/braineo/fate-lsp), set up in `modules/fate-langserver.el`. It is installed from its repository and offers to download its core the first time. What differs from its built-in servers and languages is in `langserver/fate-lsp.toml`; it is on wherever one of them has a server.
 
 ## Local LLM
 
