@@ -10,7 +10,7 @@
 ;; package they style is styled here as well, plus the faces of what they do
 ;; not know: lsp-bridge, acm, codediff and the packages in user-lisp/.
 ;;
-;; The colours follow four rules:
+;; The colours follow five rules:
 ;;
 ;; - Blue is for "here" and "on": cursor, prompt, matches, headings, keys.
 ;;   Red and green only say how something stands.
@@ -20,9 +20,15 @@
 ;;   is softer than the yellow of warnings, which are waves or icons besides.
 ;;   On a light background it is a brown, to be legible.
 ;;   Behind text it is the match one is at, among those in blue.
-;; - Every foreground has a contrast of 7:1 or more (WCAG AAA) on every
-;;   background that text gets, the diffs and the selection included.
-;;   .github/test-fate-themes.el holds them to it.
+;; - Code, comments and messages have a contrast of 7:1 or more (WCAG AAA) on
+;;   every background that text gets, the diffs included.  Two things have
+;;   less: the selection, 6:1, so that it stands out from the current line; and
+;;   `fg-quiet', 4.5:1 (WCAG AA), for line numbers and the mode lines of other
+;;   windows, which are not to compete with the code.
+;; - Colours of code, and the selection and the current line, are a distance
+;;   apart.  On a light background, where 7:1 leaves dark colours only, they
+;;   differ in lightness as well as in hue.
+;;   .github/test-fate-themes.el holds the themes to this and the above.
 ;; - What marks text is told apart by hue and by shape: errors and warnings
 ;;   are waves in red and yellow, spelling is magenta dots, prose is blue
 ;;   dashes.
@@ -73,7 +79,7 @@
     (indigo "#b0bafc")
     (maroon "#f8a4cd")
     (pink "#e1add1")
-    (fg-dim "#bdbdbd")
+    (fg-dim "#babec3")
 
     ;; Behind text
     (bg-red-intense "#823239")
@@ -160,6 +166,11 @@
     (pink "#6f2c5f")
     (fg-dim "#424649")
 
+    ;; Code, where the colors above are too much alike
+    (variable "#043b2d")
+    (property "#043b2d")
+    (regexp "#56011e")
+
     ;; Behind text
     (bg-red-intense "#feb9b8")
     (bg-green-intense "#a4dfaf")
@@ -215,8 +226,8 @@
     (fg-alt              cyan-faint)
 
     ;; What programs print as bright black is text to read all the same
-    (fg-term-black-bright fg-quiet)
-    (bg-term-black-bright fg-quiet)
+    (fg-term-black-bright fg-dim)
+    (bg-term-black-bright fg-dim)
 
     ;; Chrome: surfaces told apart by shade, without lines
     (fringe bg-main)
