@@ -69,6 +69,7 @@
 
 (use-package apheleia
   :defer t
+  :hook (toml-ts-mode . apheleia-mode)   ; format on save
   :custom
   (apheleia-formatters-respect-indent-level nil "Let project config decide indentation")
   :config
@@ -85,7 +86,12 @@
         (alist-get 'stylua apheleia-formatters)
         '("stylua" "--indent-type=Spaces" "--indent-width=2" "-")
         (alist-get 'shfmt apheleia-formatters)
-        '("shfmt" "--indent=4" "--case-indent" "--simplify" "-"))
+        '("shfmt" "--indent=4" "--case-indent" "--simplify" "-")
+        ;; With the file's name, for the rules per file of a .taplo.toml.
+        ;; taplo matches them only for files beside it, not further down.
+        (alist-get 'taplo apheleia-formatters)
+        '("taplo" "format" "--colors" "never"
+          (when buffer-file-name (list "--stdin-filepath" buffer-file-name)) "-"))
   (setf (alist-get 'qml-mode apheleia-mode-alist) 'qmlformat
         (alist-get 'sh-mode apheleia-mode-alist) 'shfmt
         (alist-get 'markdown-mode apheleia-mode-alist) 'oxfmt-markdown
